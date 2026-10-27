@@ -55,9 +55,9 @@
 \setcounter{secnumdepth}{-\maxdimen} % remove section numbering
 % Layout of the GZero documents (used by docs/build_manual.py through pandoc).
 \usepackage[a4paper,top=25mm,bottom=25mm,left=25mm,right=25mm,headheight=14pt]{geometry}
-\usepackage{lmodern}
-\renewcommand{\familydefault}{\sfdefault}
-\usepackage[T1]{fontenc}
+% fonts: Times New Roman for text, TeX Gyre Termes Math to match it in formulas (needs XeLaTeX)
+\setmainfont{Times New Roman}
+\setmathfont{TeX Gyre Termes Math}
 \usepackage{microtype}
 \usepackage{amsmath,amssymb}
 \usepackage{xcolor}
