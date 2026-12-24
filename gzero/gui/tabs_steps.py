@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QSpinBox, QWidget
 
 from .. import blinking as bk, changepoints as cp, conversion as cv, export as ex, figures as figs
 from .base import AnalysisTab
-from .tabs_noise import _recording_box
+from .tabs_noise import _recording_box, time_range
 from .widgets import PlotPanel, SettingsForm, button_row, error_box, make_button, scroll_panel
 
 BLINK_LABELS = {
@@ -111,10 +111,12 @@ class BlinkingTab(AnalysisTab):
             if not name:
                 error_box(self, self.title, "Load a recording first.")
                 return
-            t0, t1 = self.t_from.value(), self.t_to.value()
+            span = time_range(self)
+            if span is None:
+                return
 
             def job():
-                rec = self.project.full_recording(name, t0, t1)
+                rec = self.project.full_recording(name, *span)
                 seg = [(np.log10(np.clip(rec.G, 1e-10, None)), rec.fs)]
                 return bk.analyse(seg, s, [name]), seg
 

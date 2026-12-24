@@ -94,8 +94,26 @@ class HistogramTab(AnalysisTab):
         self.layout_.addWidget(self.plot, 1)
         self.res = {}
         self.last_peaks = None
-        project.traces_changed.connect(self.update)
+        project.traces_changed.connect(self._new_traces)
+        project.selection_changed.connect(self._new_selection)
         self.selector.currentIndexChanged.connect(self.update)
+
+    def _key(self, hs, traces):
+        """What a histogram was made from."""
+        return repr(hs), self.selector.label(), tuple((t.rec_name, t.index, t.start) for t in traces)
+
+    def _new_selection(self):
+        """Traces marked good or bad: the peak fit was made without them and would be saved with new histograms."""
+        if self.res.get("peaks") and self.res["key"] != self._key(self.res["hs"], self.selector.traces()):
+            self.res["peaks"] = self.res["dwell"] = None
+            self.result_label.setText("The selection changed: update the histograms and fit the peaks again.")
+            self._draw()
+
+    def _new_traces(self):
+        old = self.res
+        self.update()
+        if old and self.res is old:         # no new histograms (invalid settings): the old ones are of other traces
+            self.reset_results({"res": dict})
 
     def update(self, *_):
         hs = self.form_value("histogram")
@@ -103,14 +121,21 @@ class HistogramTab(AnalysisTab):
         if hs is None or fs is None:
             return
         traces = self.selector.traces()
-        x, y = an.hist1d(traces, hs)
-        zc, gc, H = an.hist2d(traces, hs)
+        try:
+            x, y = an.hist1d(traces, hs)
+            zc, gc, H = an.hist2d(traces, hs)
+        except (ValueError, IndexError, ZeroDivisionError) as exc:      # e.g. log G min above log G max
+            error_box(self, self.title, f"No histogram with these settings: {exc}")
+            return
         # an earlier peak fit stays only if it was made on exactly this histogram
-        key = (repr(hs), self.selector.label(), tuple((t.rec_name, t.index, t.start) for t in traces))
+        key = self._key(hs, traces)
         same = self.res.get("key") == key
+        if not same:
+            self.result_label.setText("")
         self.res = {"x": x, "y": y, "zc": zc, "gc": gc, "H": H, "n": len(traces), "hs": hs, "key": key,
                     "label": self.selector.label(), "peaks": self.res.get("peaks") if same else None,
-                    "dwell": self.res.get("dwell") if same else None}
+                    "dwell": self.res.get("dwell") if same else None,
+                    "fs": float(np.median([t.fs for t in traces])) if traces else np.nan}
         self._draw(fs)
 
     def fit(self):
@@ -140,10 +165,9 @@ class HistogramTab(AnalysisTab):
 
     def _dwell(self, peaks):
         """Dwell time of each peak (needs counts or per-trace normalisation)."""
-        hs, traces = self.res["hs"], self.selector.traces()
-        fs = float(np.median([t.fs for t in traces])) if traces else np.nan
+        r, hs = self.res, self.res["hs"]
         w = 1.0 / hs.bins_per_decade
-        return [an.dwell_time_ms(p, w, fs, hs.normalize, len(traces)) for p in peaks]
+        return [an.dwell_time_ms(p, w, r["fs"], hs.normalize, r["n"]) for p in peaks]
 
     def _cluster_curves(self, hs, n_all):
         out = []
@@ -281,8 +305,16 @@ class PlateauTab(AnalysisTab):
         self.plot = PlotPanel()
         self.layout_.addWidget(self.plot, 1)
         self.res = {}
-        project.traces_changed.connect(self.update)
+        project.traces_changed.connect(self._new_traces)
         self.selector.currentIndexChanged.connect(self.update)
+
+    def _new_traces(self):
+        old = self.res
+        self.update()
+        if old and self.res is old:         # invalid settings: the old lengths are of other traces
+            self.reset_results({"res": dict})
+            self.table.setRowCount(0)
+            self.beta_label.setText("")
 
     def _windows(self, ps):
         out = []
@@ -430,11 +462,11 @@ class JunctionTab(AnalysisTab):
         if not traces:
             error_box(self, self.title, "No accepted traces. Detect the traces in the Data & Traces tab first.")
             return
-        self.label = self.selector.label()
-        self.background(jn.analyse, traces, s, on_done=self._done, busy="Looking for plateaus ...")
+        label = self.selector.label()
+        self.background(jn.analyse, traces, s, on_done=lambda r: self._done(r, label), busy="Looking for plateaus ...")
 
-    def _done(self, res):
-        self.res = res
+    def _done(self, res, label):
+        self.res, self.label = res, label
         self.result_label.setText("<br>".join(res.summary_lines()))
         self.plot.show_panels(self.panels(), 3)
 
@@ -505,6 +537,9 @@ class CorrelationTab(AnalysisTab):
         if len(traces) < 3:
             error_box(self, self.title, "At least 3 accepted traces are needed.")
             return
+        if s.g_max <= s.g_min:
+            error_box(self, self.title, "log G max must be above log G min.")
+            return
         n = max(4, int(round((s.g_max - s.g_min) * s.bins_per_decade)))
         edges = np.linspace(s.g_min, s.g_max, n + 1)
         C = an.correlation2d(traces, edges)
@@ -553,6 +588,7 @@ CLUSTER_CHOICES = {"feature": ["2D histogram", "1D histogram", "resampled trace"
 
 class ClusterTab(AnalysisTab):
     title = "Clustering"
+    reset_on_traces = {"res": None, "traces": list}
 
     def __init__(self, project, main):
         super().__init__(project, main)
@@ -585,6 +621,7 @@ class ClusterTab(AnalysisTab):
         self.project.n_clusters = 0
         self.res = None
         self.result_label.setText("")
+        self.plot.show_panels([])
         self.project.selection_changed.emit()
 
     def run(self, scan):

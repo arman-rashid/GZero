@@ -23,8 +23,11 @@ column settings work for all of them. 2-D arrays give one column per column
 
 from __future__ import annotations
 
+import codecs
 import os
 import re
+import shutil
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -127,7 +130,7 @@ class TdmsData:
         value = self.setup.get("CurrentLimingResistor.Value", "")
         if state and state != "TRUE":
             return 0.0
-        m = re.search(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", value)
+        m = re.search(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", value.replace(",", "."))
         return float(m.group()) if m else 0.0
 
     def piezo_modulation(self) -> bool:
@@ -143,23 +146,35 @@ def _parse_number_list(text: str):
         tok = tok.strip()
         if tok:
             try:
-                out.append(float(tok))
+                out.append(float(tok.replace(",", ".")))
             except ValueError:
                 return text
     return out
 
 
 class LazyChannels(dict):
-    """Channel name -> samples [start:stop], read from the file only when a channel is used."""
+    """Channel name -> samples [start:stop], read from the file only when a channel is used.
 
-    def __init__(self, group, names, start, stop):
+    before: the LazyChannels of an earlier, overlapping range; samples it has are not read again.
+    """
+
+    def __init__(self, group, names, start, stop, before=None):
         super().__init__({n: None for n in names})
         self._group, self._start, self._stop = group, start, stop
+        self.before = before
+
+    def _read(self, name):
+        old, a = self.before, self._start
+        v = None if old is None else dict.get(old, name)
+        if v is None or not old._start <= a < old._stop <= self._stop:
+            return np.asarray(self._group[name][a:self._stop], dtype=np.float64)
+        new = np.asarray(self._group[name][old._stop:self._stop], dtype=np.float64)
+        return np.concatenate([v[a - old._start:], new])
 
     def __getitem__(self, name):
         v = dict.__getitem__(self, name)
         if v is None:
-            v = np.asarray(self._group[name][self._start:self._stop], dtype=np.float64)
+            v = self._read(name)
             dict.__setitem__(self, name, v)
         return v
 
@@ -171,6 +186,19 @@ class LazyChannels(dict):
 
     def items(self):
         return [(k, self[k]) for k in self]
+
+
+class _ClosedFileGroup:
+    """Stands in for the raw data group of a closed file: opens it again for every read."""
+
+    def __init__(self, path, name=None):
+        self._path, self._name = path, name
+
+    def __getitem__(self, key):
+        if self._name is None:
+            return _ClosedFileGroup(self._path, key)
+        with TdmsReader(self._path) as r:
+            return r._raw[self._name][key]
 
 
 class TdmsReader:
@@ -192,7 +220,14 @@ class TdmsReader:
             raise ImportError("Reading .tdms needs npTDMS:  pip install npTDMS") from exc
         self.path = path
         self._file = TdmsFile.open(path)
-        f = self._file
+        try:
+            self._read_header()
+        except BaseException:
+            self._file.close()      # an open file stays locked on Windows
+            raise
+
+    def _read_header(self):
+        path, f = self.path, self._file
         groups = {g.name: g for g in f.groups()}
         raw = groups.get("BJRawData")
         if raw is None:
@@ -202,7 +237,6 @@ class TdmsReader:
                     raw = g
                     break
         if raw is None:
-            self._file.close()
             raise ValueError(f"No raw data group found in {path}")
         self._raw = raw
         self.names, self.props, fs, lengths = [], {}, None, []
@@ -211,7 +245,7 @@ class TdmsReader:
                 kind = np.dtype(c.dtype).kind
             except TypeError:
                 continue
-            if kind not in "fiu":
+            if kind not in "fiu" or len(c) == 0:     # a channel without samples counts as missing
                 continue
             self.names.append(c.name)
             self.props[c.name] = dict(c.properties)
@@ -246,8 +280,8 @@ def _small_groups(groups):
     if "Setup" in groups:
         cols = [c[:] for c in groups["Setup"].channels()]
         # stored as a 2-row table: row 0 = item names, row 1 = values
-        if cols and len(cols[0]) >= 2:
-            for col in cols:
+        for col in cols:
+            if len(col) >= 2:
                 setup[str(col[0])] = str(col[1])
 
     calibration = {}
@@ -264,7 +298,7 @@ def _small_groups(groups):
     events = []
     if "Events" in groups:
         ev = {c.name: c[:] for c in groups["Events"].channels()}
-        if "EventTime" in ev:
+        if len(ev.get("EventTime", ())):
             times = ev["EventTime"]
             labels = ev.get("EventType_Info", [""] * len(times))
             t0 = times[0]
@@ -275,8 +309,10 @@ def _small_groups(groups):
 
 def tdms_info(path: str) -> TdmsData:
     """Header of a TDMS file without its samples (channels are read lazily if touched)."""
-    r = TdmsReader(path)
-    return r.data(0, r.n)
+    with TdmsReader(path) as r:
+        td = r.data(0, r.n)
+    td.channels = LazyChannels(_ClosedFileGroup(path), td.channels, 0, td.n)
+    return td
 
 
 def read_tdms(path: str) -> TdmsData:
@@ -288,11 +324,37 @@ def read_tdms(path: str) -> TdmsData:
     return td
 
 
-def _open_text(path: str):
+def _open_bytes(path: str):
     if path.lower().endswith(".gz"):
         import gzip
-        return gzip.open(path, "rt", errors="replace")
-    return open(path, "r", errors="replace")
+        return gzip.open(path, "rb")
+    return open(path, "rb")
+
+
+def _encoding(path: str) -> str:
+    """Encoding of a text file: from the byte order mark, else UTF-8 if it decodes, else cp1252."""
+    with _open_bytes(path) as fh:
+        head = fh.read(65536)
+    if head[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+        return "utf-16"
+    if head.startswith(codecs.BOM_UTF8):
+        return "utf-8-sig"
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(head)
+        return "utf-8"
+    except UnicodeDecodeError:
+        return "cp1252"
+
+
+def _open_text(path: str):
+    enc = _encoding(path)
+    if path.lower().endswith(".gz"):
+        import gzip
+        return gzip.open(path, "rt", encoding=enc, errors="replace")
+    return open(path, "r", encoding=enc, errors="replace")
+
+
+_COMMA_NUMBER = re.compile(r"[-+]?\d+(,\d+)?([eE][-+]?\d+)?")
 
 
 def _sniff_delimiter(path: str, skip: int = 0):
@@ -306,15 +368,19 @@ def _sniff_delimiter(path: str, skip: int = 0):
                 continue
             if "\t" in line:
                 return "\t"
-            if "," in line:
-                return ","
             if ";" in line:
                 return ";"
+            if "," in line:
+                # "1,5 2,5" is two numbers with a decimal comma
+                tok = line.split()
+                if len(tok) > 1 and all(_COMMA_NUMBER.fullmatch(t) for t in tok):
+                    return r"\s+"
+                return ","
             return r"\s+"
     return r"\s+"
 
 
-def _count_header_lines(path: str, max_check: int = 50) -> int:
+def _count_header_lines(path: str, max_check: int = 1000) -> int:
     n = 0
     with _open_text(path) as fh:
         for line in fh:
@@ -322,7 +388,7 @@ def _count_header_lines(path: str, max_check: int = 50) -> int:
             if not s:
                 n += 1
                 continue
-            first = re.split(r"[\t,;\s]+", s)[0]
+            first = re.split(r"[\t,;\s]+", s)[0].strip('"')
             try:
                 float(first)
                 return n
@@ -330,23 +396,60 @@ def _count_header_lines(path: str, max_check: int = 50) -> int:
                 n += 1
             if n >= max_check:
                 break
-    return n
+    raise ValueError(f"No numeric data found in {os.path.basename(path)} (no line starts with a number)")
+
+
+def _read_numbers(path: str, skip: int, sep: str, text=None) -> np.ndarray:
+    """2-D float array of the data lines, with a decimal point or a decimal comma.
+
+    text: the data lines themselves, if they are not simply the file after skip lines.
+    A last line that was cut off in the middle of a number, lines without any number and
+    text columns don't stop the reading; other text between the numbers does.
+    """
+    import io
+    import pandas as pd
+
+    kw = dict(sep=sep, header=None, skiprows=skip, engine="c", on_bad_lines="skip",
+              encoding=_encoding(path), encoding_errors="replace")
+
+    def src():
+        return path if text is None else io.StringIO(text)
+
+    error = None
+    for decimal in (".",) if sep == "," else (".", ","):
+        try:
+            return pd.read_csv(src(), dtype=np.float64, decimal=decimal, **kw).to_numpy(dtype=np.float64)
+        except pd.errors.EmptyDataError:
+            raise ValueError(f"No numeric data found in {os.path.basename(path)}") from None
+        except ValueError as exc:
+            error = error or exc
+    df = pd.read_csv(src(), dtype=str, **kw)
+    num = df.apply(pd.to_numeric, errors="coerce")
+    if sep != ",":
+        num2 = df.apply(lambda c: pd.to_numeric(c.str.replace(",", ".", regex=False), errors="coerce"))
+        if num2.notna().to_numpy().sum() > num.notna().to_numpy().sum():
+            num = num2
+    arr, filled = num.to_numpy(np.float64), df.notna().to_numpy()
+    rows = ~(np.isnan(arr).all(axis=1) & filled.any(axis=1))
+    bad = (np.isnan(arr) & filled)[rows]
+    arr = arr[rows]
+    numeric = ~np.isnan(arr).all(axis=0)
+    if not numeric.any() or bad[:-1, numeric].any():
+        raise ValueError(f"{os.path.basename(path)}: {error}")
+    return arr
+
+
+def _trim_columns(arr: np.ndarray) -> np.ndarray:
+    """Drop empty columns at both ends (lines starting or ending with a delimiter). Empty
+    columns in between stay, so that the column numbers are those of the file."""
+    keep = np.flatnonzero(~np.all(np.isnan(arr), axis=0))
+    return arr[:, keep[0]:keep[-1] + 1] if len(keep) else arr[:, :0]
 
 
 def read_columns(path: str) -> np.ndarray:
     """Fast numeric column reader (.cvr/.txt/.csv). Returns a 2-D float array."""
-    import pandas as pd
-
     skip = _count_header_lines(path)
-    sep = _sniff_delimiter(path, skip)
-    df = pd.read_csv(path, sep=sep, header=None, skiprows=skip, engine="c",
-                     dtype=np.float64, on_bad_lines="skip")
-    arr = df.to_numpy(dtype=np.float64)
-    if arr.ndim == 1:
-        arr = arr[:, None]
-    # drop all-NaN trailing columns (lines ending in a delimiter)
-    keep = ~np.all(np.isnan(arr), axis=0)
-    return arr[:, keep]
+    return _trim_columns(_read_numbers(path, skip, _sniff_delimiter(path, skip)))
 
 
 def _header_names(path: str, skip: int, ncol: int):
@@ -371,11 +474,13 @@ def _lvm_header(path: str):
     ends = [i for i, line in enumerate(lines) if line.strip().startswith("***End_of_Header***")]
     if not ends:
         return 0, None, None
+    # the file header, then the header of the first segment (later segments have their own)
+    ends = ends[:2]
     skip, dx, names = ends[-1] + 1, None, None
     for line in lines[ends[0]:skip]:
         tok = line.rstrip("\r\n").split("\t")
         if tok[0] == "Delta_X":
-            vals = [float(v) for v in tok[1:] if v.strip()]
+            vals = [float(v.replace(",", ".")) for v in tok[1:] if v.strip()]
             dx = vals[0] if vals else None
     hdr = lines[skip].rstrip("\r\n").split("\t") if skip < len(lines) else []
     if hdr and hdr[0].strip() in ("X_Value", "Time"):
@@ -384,15 +489,32 @@ def _lvm_header(path: str):
     return skip, dx, names
 
 
+def _lvm_data_lines(path: str, skip: int) -> str:
+    """The data lines of all segments; every line of a segment header starts with a word."""
+    out = []
+    with _open_text(path) as fh:
+        for k, line in enumerate(fh):
+            first = line.split("\t", 1)[0].strip().replace(",", ".")
+            if k < skip or not line.strip():
+                continue
+            try:
+                float(first or 0)
+            except ValueError:
+                continue
+            out.append(line)
+    return "".join(out)
+
+
 def read_lvm(path: str) -> ColumnTable:
     """LabVIEW measurement file: tab separated, the header ends with ***End_of_Header***."""
-    import pandas as pd
-
     skip, dx, names = _lvm_header(path)
-    df = pd.read_csv(path, sep="\t", header=None, skiprows=skip, dtype=np.float64, on_bad_lines="skip",
-                     engine="c")
-    arr = df.to_numpy(np.float64)
-    arr = arr[:, ~np.all(np.isnan(arr), axis=0)]
+    try:
+        arr = _read_numbers(path, skip, "\t")
+    except ValueError:      # several segments, each with its own header
+        arr = _read_numbers(path, 0, "\t", _lvm_data_lines(path, skip))
+    if names and names[0] == "X_Value" and np.isnan(arr[:, 0]).all():
+        names, arr = names[1:], arr[:, 1:]      # saved without x values: that column is empty
+    arr = _trim_columns(arr)
     if names is None or len(names) < arr.shape[1] or len(set(names)) != len(names):
         names = [str(i) for i in range(arr.shape[1])]
     cols = {n: arr[:, i] for i, n in enumerate(names[:arr.shape[1]])}
@@ -454,6 +576,8 @@ def read_hdf5(path: str) -> ColumnTable:
         def visit(name, obj):
             if not isinstance(obj, h5py.Dataset) or obj.dtype.kind not in "fiu":
                 return
+            if obj.attrs.get("MATLAB_class") == b"char" or name.startswith("#"):
+                return      # MATLAB v7.3 stores text as integers, and its internal data in #refs#
             if obj.size == 1:
                 scalars[name.split("/")[-1]] = obj[()]
             elif obj.ndim <= 2:
@@ -531,12 +655,15 @@ def read_excel(path: str) -> ColumnTable:
         if df.empty:
             continue
         num = df.apply(pd.to_numeric, errors="coerce")
-        full = num.notna().all(axis=1).to_numpy()
+        # columns of remarks don't count when looking for the first row of numbers
+        used = (num.notna().sum() >= 2).to_numpy()
+        full = num.loc[:, used].notna().all(axis=1).to_numpy() if used.any() else np.zeros(len(num), bool)
         first = int(np.argmax(full)) if full.any() else 0
         names = None
         if first > 0:
             hdr = [str(x).strip() for x in df.iloc[first - 1].tolist()]
-            if len(set(hdr)) == len(hdr) and all(h and h != "nan" for h in hdr):
+            hdr_used = [h for h, u in zip(hdr, used) if u]
+            if len(set(hdr_used)) == len(hdr_used) and all(h and h != "nan" for h in hdr_used):
                 names = hdr
         data = num.iloc[first:].to_numpy(np.float64)
         if names is None:
@@ -554,10 +681,12 @@ def read_excel(path: str) -> ColumnTable:
 def read_text_table(path: str) -> ColumnTable:
     if path.lower().removesuffix(".gz").endswith(".lvm"):
         return read_lvm(path)
-    arr = read_columns(path)
-    names = _header_names(path, _count_header_lines(path), arr.shape[1])
+    skip = _count_header_lines(path)
+    arr = _read_numbers(path, skip, _sniff_delimiter(path, skip))
+    names = _header_names(path, skip, arr.shape[1])
     if names is None:
-        names = [str(i) for i in range(arr.shape[1])]
+        arr = _trim_columns(arr)
+        names = _header_names(path, skip, arr.shape[1]) or [str(i) for i in range(arr.shape[1])]
     return ColumnTable(path, {n: arr[:, i] for i, n in enumerate(names)})
 
 
@@ -657,15 +786,35 @@ def read_table(path: str) -> ColumnTable:
     return read_text_table(path)
 
 
+@contextmanager
+def replacing(path: str):
+    """Name of a temporary file next to path that replaces path when the block ends without
+    an error, so a failed save leaves an existing file as it was."""
+    folder, base = os.path.split(path)
+    tmp = os.path.join(folder, "~$" + base)
+    try:
+        yield tmp
+        try:
+            os.replace(tmp, path)
+        except PermissionError:     # path is open in a program that allows writing but not replacing
+            shutil.copyfile(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def write_cvr(path: str, current_bc: np.ndarray, piezo_nm: np.ndarray) -> None:
     """Write a .cvr file (back-calculated current A, piezo nm)."""
     import pandas as pd
 
     df = pd.DataFrame({"i": np.asarray(current_bc, float), "z": np.asarray(piezo_nm, float)})
-    df.to_csv(path, sep="\t", header=False, index=False, float_format="%.5E", lineterminator="\r\n")
+    with replacing(path) as tmp:
+        df.to_csv(tmp, sep="\t", header=False, index=False, float_format="%.5E", lineterminator="\r\n")
 
 
 def list_data_files(folder: str, extensions=DATA_EXTENSIONS) -> list[str]:
+    # "~$name" is the lock file of a workbook that is open in Excel
     files = [os.path.join(folder, f) for f in os.listdir(folder)
-             if f.lower().endswith(tuple(extensions)) and os.path.isfile(os.path.join(folder, f))]
+             if f.lower().endswith(tuple(extensions)) and not f.startswith("~$")
+             and os.path.isfile(os.path.join(folder, f))]
     return sorted(files)

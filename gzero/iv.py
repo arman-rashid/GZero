@@ -9,10 +9,10 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict, field
 
 import numpy as np
-from scipy.signal import find_peaks, savgol_filter
+from scipy.signal import find_peaks
 
 from . import G0
-from .conversion import Recording
+from .conversion import Recording, savgol
 
 
 @dataclass
@@ -47,10 +47,10 @@ class IVCurve:
 def split_sweeps(V: np.ndarray, I: np.ndarray, s: IVSettings) -> list[IVCurve]:
     V = np.asarray(V, float)
     I = np.asarray(I, float)
-    if np.ptp(V) < s.min_amplitude:
+    if len(V) == 0 or np.ptp(V) < s.min_amplitude:
         return []
     width = max(3, s.smooth_points)
-    Vs = savgol_filter(V, width | 1, min(s.poly_order, (width | 1) - 1)) if len(V) > width else V
+    Vs = savgol(V, width | 1, min(s.poly_order, (width | 1) - 1)) if len(V) > width else V
     pk, _ = find_peaks(Vs, prominence=s.min_amplitude)
     vl, _ = find_peaks(-Vs, prominence=s.min_amplitude)
     turns = np.unique(np.r_[0, pk, vl, len(V) - 1])
@@ -59,6 +59,8 @@ def split_sweeps(V: np.ndarray, I: np.ndarray, s: IVSettings) -> list[IVCurve]:
         if b - a < max(10, width):
             continue
         v, i = V[a:b + 1], I[a:b + 1]
+        if np.ptp(v) < s.min_amplitude:      # bias held constant between two equal peaks: no sweep
+            continue
         direction = "forward" if v[-1] > v[0] else "backward"
         if s.v_min is not None and v.min() > s.v_min:
             continue
@@ -66,9 +68,9 @@ def split_sweeps(V: np.ndarray, I: np.ndarray, s: IVSettings) -> list[IVCurve]:
             continue
         w = min(len(v) - (1 - len(v) % 2), width | 1)
         if w >= 5:
-            i_s = savgol_filter(i, w, min(s.poly_order, w - 1))
-            di = savgol_filter(i, w, min(s.poly_order, w - 1), deriv=1)
-            dv = savgol_filter(v, w, min(s.poly_order, w - 1), deriv=1)
+            i_s = savgol(i, w, min(s.poly_order, w - 1))
+            di = savgol(i, w, min(s.poly_order, w - 1), deriv=1)
+            dv = savgol(v, w, min(s.poly_order, w - 1), deriv=1)
             with np.errstate(divide="ignore", invalid="ignore"):
                 didv = np.where(np.abs(dv) > 0, di / dv, np.nan)
         else:
@@ -103,11 +105,18 @@ def iv_hist2d(curves: list[IVCurve], s: IVSettings, quantity: str = "I"):
     return H / len(curves), ve, ye
 
 
+def _finite(c: IVCurve) -> IVCurve:
+    """The curve without missing samples (one NaN would blank the mean of all curves there)."""
+    ok = np.isfinite(c.V) & np.isfinite(c.I)
+    return c if ok.all() else IVCurve(c.index, c.direction, c.V[ok], c.I[ok])
+
+
 def mean_curve(curves: list[IVCurve], n: int = 200):
     """Average I(V) on a common voltage grid (forward and backward separately)."""
     out = {}
     for d in ("forward", "backward"):
-        cs = [c for c in curves if c.direction == d]
+        cs = [_finite(c) for c in curves if c.direction == d]
+        cs = [c for c in cs if len(c.V)]
         if not cs:
             continue
         # the typical range; partial sweeps (start and end of the recording) are left out

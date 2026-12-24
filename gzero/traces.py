@@ -13,7 +13,6 @@ from __future__ import annotations
 from dataclasses import dataclass, asdict
 
 import numpy as np
-from scipy.ndimage import uniform_filter1d
 
 from .conversion import Recording
 
@@ -94,6 +93,7 @@ def _runs(state: np.ndarray):
 
 def piezo_segments(piezo: np.ndarray, fs: float, ss: SegmentSettings):
     """Return list of (start, stop, direction) with direction in {+1, -1, 0 (hold)}."""
+    from scipy.ndimage import uniform_filter1d
     if len(piezo) < 3:
         return []
     w = max(3, int(round(ss.smooth_ms * 1e-3 * fs)) | 1)
@@ -104,30 +104,22 @@ def piezo_segments(piezo: np.ndarray, fs: float, ss: SegmentSettings):
     scale = np.percentile(moving, 90)
     if scale <= 0:
         return [(0, len(piezo), 0)]
-    state = np.where(moving > ss.hold_fraction * scale, np.sign(v), 0).astype(int)
+    state = np.where(moving > ss.hold_fraction * scale, np.sign(v), 0).astype(np.int8)
 
     min_len = max(1, int(ss.min_segment_ms * 1e-3 * fs))
-    for _ in range(10):
-        starts, stops, vals = _runs(state)
-        short = np.flatnonzero((stops - starts) < min_len)
-        if len(short) == 0:
-            break
-        for k in short:
-            # absorb short run into the longer neighbour
-            left = vals[k - 1] if k > 0 else None
-            right = vals[k + 1] if k + 1 < len(vals) else None
-            if left is None and right is None:
-                continue
-            if left is None:
-                fill = right
-            elif right is None:
-                fill = left
-            else:
-                ll = stops[k - 1] - starts[k - 1]
-                rl = stops[k + 1] - starts[k + 1]
-                fill = left if ll >= rl else right
-            state[starts[k]:stops[k]] = fill
     starts, stops, vals = _runs(state)
+    for _ in range(10):
+        n = stops - starts
+        short = n < min_len
+        if len(vals) < 2 or not short.any():
+            break
+        # absorb every short run into its longer neighbour
+        nl, nr = np.r_[-1, n[:-1]], np.r_[n[1:], -1]
+        vl, vr = np.r_[vals[0], vals[:-1]], np.r_[vals[1:], vals[-1]]
+        vals = np.where(short, np.where(nl >= nr, vl, vr), vals)
+        new = np.r_[True, vals[1:] != vals[:-1]]
+        starts, vals = starts[new], vals[new]
+        stops = np.r_[starts[1:], len(state)]
     return [(int(a), int(b), int(c)) for a, b, c in zip(starts, stops, vals)]
 
 
@@ -137,6 +129,7 @@ def threshold_segments(logG: np.ndarray, ss: SegmentSettings, fs: float):
     Between two contact runs the junction breaks then re-forms; split that gap
     at its deepest smoothed point into a break part (+1) and a make part (-1).
     """
+    from scipy.ndimage import uniform_filter1d
     contact = logG >= ss.high_check
     starts, stops, vals = _runs(contact.astype(int))
     contacts = [(a, b) for a, b, v in zip(starts, stops, vals) if v == 1]
@@ -263,6 +256,7 @@ def extract_traces(rec: Recording, ss: SegmentSettings, start_index: int = 0) ->
     groups = _join_holds(segs) if ss.join_holds else [([(a, b)], d) for a, b, d in segs]
     piezo_smooth = None
     if rec.piezo is not None:
+        from scipy.ndimage import uniform_filter1d
         # piezo noise is comparable to the step per sample; smooth for a monotonic distance axis
         w = max(1, int(round(ss.smooth_ms * 1e-3 * rec.fs)) | 1)
         piezo_smooth = uniform_filter1d(np.asarray(rec.piezo, float), w, mode="nearest")
@@ -272,17 +266,18 @@ def extract_traces(rec: Recording, ss: SegmentSettings, start_index: int = 0) ->
     for pieces, direction in groups:
         if direction == 0:
             continue
-        idx = np.concatenate([np.arange(a, b) for a, b in pieces])
-        if len(idx) < 10:
+        if sum(b - a for a, b in pieces) < 10:
             continue
-        kind = _classify(logG[idx], direction, ss)
+        seg = np.concatenate([logG[a:b] for a, b in pieces]) if len(pieces) > 1 else logG[slice(*pieces[0])]
+        kind = _classify(seg, direction, ss)
         if kind == "other":
             continue
         if ss.use != "both" and kind != ss.use:
             continue
+        idx = np.concatenate([np.arange(a, b) for a, b in pieces])
         if kind == "make":
-            idx = idx[::-1]   # analyse making traces in opening order
-        i0, i1, ok, reason = _cut_breaking(logG[idx], ss)
+            idx, seg = idx[::-1], seg[::-1]   # analyse making traces in opening order
+        i0, i1, ok, reason = _cut_breaking(seg, ss)
         idx = idx[i0:i1]
         y = logG[idx]
         ra, rb = int(idx.min()), int(idx.max()) + 1

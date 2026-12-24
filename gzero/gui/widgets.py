@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import dataclasses
 import traceback
+from contextlib import contextmanager
 
 import numpy as np
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal
+from PySide6.QtCore import QLocale, QObject, QRunnable, QThreadPool, Qt, Signal
 from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
@@ -32,40 +33,66 @@ class PlotPanel(QWidget):
         self.canvas = FigureCanvasQTAgg(self.figure)
         self.canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.toolbar = NavigationToolbar2QT(self.canvas, self)
+        self._pending = None            # plot to be drawn once the panel is visible
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.toolbar)
         lay.addWidget(self.canvas, 1)
 
     def clear(self):
+        self._pending = None
         self.figure.clear()
 
     def draw(self):
-        self.canvas.draw_idle()
+        self.when_visible(self.canvas.draw_idle)
 
     def save(self, path_without_ext: str, formats=("png",)):
         return style.save_figure(self.figure, path_without_ext, formats)
 
+    def when_visible(self, plot):
+        """Call plot() now, or when the tab is opened (only the last one given): hidden
+        figures cost as much time as visible ones."""
+        if self.isVisible():
+            self._pending = None
+            plot()
+        else:
+            self._pending = plot
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        plot, self._pending = self._pending, None
+        if plot is not None:
+            plot()
+
     def show_panels(self, panels, ncols: int = 2, width_ratios=None):
         """Draw a list of :class:`style.Panel` in a grid (the same panels are exported one per file)."""
-        self.figure.clear()
-        n = len(panels)
-        if n == 0:
+        self.clear()
+        if panels:
+            self.when_visible(lambda: self._draw_panels(panels, ncols, width_ratios))
+        else:
             self.draw()
-            return
+
+    def _draw_panels(self, panels, ncols, width_ratios):
+        n = len(panels)
         ncols = max(1, min(ncols, n))
         nrows = int(np.ceil(n / ncols))
         gs = self.figure.add_gridspec(nrows, ncols, width_ratios=width_ratios if width_ratios and len(width_ratios) == ncols else None)
         for i, p in enumerate(panels):
             ax = self.figure.add_subplot(gs[i // ncols, i % ncols])
             p.draw(self.figure, ax)
-        self.draw()
+        self.canvas.draw_idle()
 
 
 from ..figures import decimate as decimate_for_plot  # noqa: E402,F401
 
 
 # Dataclass -> form
+
+def _number(value) -> str:
+    """Short text that still gives back the same number."""
+    s = f"{value:g}"
+    return s if float(s) == value or value != value else repr(float(value))
+
 
 class FloatEdit(QLineEdit):
     """Line edit for floats of any magnitude (1e-10 ... 1e6); empty = None if optional."""
@@ -75,13 +102,17 @@ class FloatEdit(QLineEdit):
         self.optional = optional
         v = QDoubleValidator()
         v.setNotation(QDoubleValidator.ScientificNotation)
+        # decimal point whatever the language of Windows: value() can't read a decimal comma
+        c = QLocale.c()
+        c.setNumberOptions(QLocale.RejectGroupSeparator)
+        v.setLocale(c)
         self.setValidator(v)
         self.set_value(value)
         if optional:
             self.setPlaceholderText("auto / off")
 
     def set_value(self, value):
-        self.setText("" if value is None else f"{value:g}")
+        self.setText("" if value is None else _number(value))
 
     def value(self):
         t = self.text().strip()
@@ -94,11 +125,11 @@ class FloatEdit(QLineEdit):
 
 class TupleEdit(QLineEdit):
     def __init__(self, value, cast=float):
-        super().__init__(", ".join(f"{v:g}" for v in value))
+        super().__init__(", ".join(_number(v) for v in value))
         self.cast = cast
 
     def set_value(self, value):
-        self.setText(", ".join(f"{v:g}" for v in value))
+        self.setText(", ".join(_number(v) for v in value))
 
     def value(self):
         return tuple(self.cast(float(s)) for s in self.text().replace(";", ",").split(",") if s.strip())
@@ -200,6 +231,10 @@ class SettingsForm(QGroupBox):
         w = FloatEdit(val, optional=optional)
         w.editingFinished.connect(self.changed)
         return w
+
+    def instance(self):
+        """The settings last put into the form; value() reads what is in the fields now."""
+        return self._instance
 
     def value(self):
         kwargs = {}
@@ -309,6 +344,15 @@ def error_box(parent, title, exc):
     QMessageBox.warning(parent, title, msg)
 
 
+@contextmanager
+def busy_cursor():
+    QApplication.setOverrideCursor(Qt.WaitCursor)
+    try:
+        yield
+    finally:
+        QApplication.restoreOverrideCursor()
+
+
 # Background work
 
 class _Signals(QObject):
@@ -335,11 +379,35 @@ class Worker(QRunnable):
             self.signals.finished.emit(res)
 
 
+_active = set()     # started and not reported back yet; without a reference a waiting job is lost
+
+
+def active_workers() -> int:
+    return len(_active)
+
+
 def run_in_background(fn, *args, on_done=None, on_error=None, **kwargs) -> Worker:
     w = Worker(fn, *args, **kwargs)
-    if on_done:
-        w.signals.finished.connect(on_done)
-    if on_error:
-        w.signals.failed.connect(on_error)
+    _active.add(w)
+
+    def finished(res):
+        _active.discard(w)
+        if on_done:
+            on_done(res)
+
+    def failed(msg):
+        _active.discard(w)
+        if on_error:
+            on_error(msg)
+
+    w.signals.finished.connect(finished)
+    w.signals.failed.connect(failed)
     QThreadPool.globalInstance().start(w)
     return w
+
+
+def finish_workers():
+    """On exit: let the running jobs finish (they may be writing a file), forget the waiting ones."""
+    pool = QThreadPool.globalInstance()
+    pool.clear()
+    pool.waitForDone()

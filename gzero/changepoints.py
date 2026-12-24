@@ -47,6 +47,7 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
+from .analysis import line_slope
 from .traces import Trace
 
 
@@ -160,8 +161,10 @@ def chow(z: np.ndarray, y: np.ndarray, min_points: int):
     m = max(3, int(min_points))
     if n < 2 * m + 1:
         return None, 0.0
-    c = _cum(z, y)
+    c = _cum(z - z[0], y - y.mean())
     s1 = float(_sse_line(c, 0, n))
+    if s1 <= 1e-12 * float(y @ y):       # one line already fits to rounding: nothing to compare
+        return m, 0.0
     k = np.arange(m, n - m + 1)
     s2 = _sse_line(c, np.zeros_like(k), k) + _sse_line(c, k, np.full_like(k, n))
     p = 2
@@ -185,9 +188,7 @@ def rupture(trace: Trace, s: ChangePointSettings, k_trace: int = 0) -> Rupture |
 
 
 def _slope(z, y) -> float:
-    if len(z) < 2 or np.ptp(z) == 0:
-        return np.nan
-    return float(np.polyfit(z, y, 1)[0])
+    return line_slope(z, y)
 
 
 def block_average(x: np.ndarray, n_max: int):
@@ -210,35 +211,45 @@ def pelt(y: np.ndarray, penalty: float, min_size: int = 2, sigma: float | None =
     """Change points (indices where a new segment starts) of a mean-shift model, by PELT."""
     y = np.asarray(y, float)
     n = len(y)
+    min_size = max(1, int(min_size))
     if n < 2 * min_size:
         return []
     sg = sigma or noise_sigma(y)
-    cs = np.cumsum(np.r_[0.0, y])
-    cs2 = np.cumsum(np.r_[0.0, y * y])
+    y = (y - y.mean()) / sg
+    cs = np.cumsum(np.r_[0.0, y]).tolist()
+    cs2 = np.cumsum(np.r_[0.0, y * y]).tolist()
 
-    def cost(a, b):          # a: array of starts, b: end
-        m = b - a
-        return (cs2[b] - cs2[a] - (cs[b] - cs[a]) ** 2 / m) / sg ** 2
-
-    F = np.full(n + 1, np.inf)
+    # cost of the segment a..t-1 is cs2[t] - cs2[a] - (cs[t] - cs[a])^2 / (t - a)
+    F = [np.inf] * (n + 1)
     F[0] = -penalty
-    last = np.zeros(n + 1, int)
-    cand = np.array([0])
-    for t in range(1, n + 1):
-        young = cand[t - cand < min_size]
-        ok = cand[t - cand >= min_size]
-        if len(ok):
-            c = F[ok] + cost(ok, t)
-            v = c + penalty
-            j = int(np.argmin(v))
-            F[t], last[t] = v[j], ok[j]
-            ok = ok[c <= F[t]]                 # PELT pruning
-        cand = np.r_[ok, young]
-        if np.isfinite(F[t]):
-            cand = np.r_[cand, t]
+    last = [0] * (n + 1)
+    ca, cc, cf = np.empty(n + 1), np.empty(n + 1), np.empty(n + 1)   # candidates a: a, cs[a], F[a] - cs2[a]
+    nc = 0
+    pruned = None                              # (time from which it holds, candidates tested, those to keep)
+    for t in range(min_size, n + 1):
+        a = t - min_size
+        if a == 0 or a >= min_size:
+            ca[nc], cc[nc], cf[nc] = a, cs[a], F[a] - cs2[a]
+            nc += 1
+        if pruned is not None and t >= pruned[0]:
+            keep = np.concatenate([pruned[2], np.arange(pruned[1], nc)])
+            nc = len(keep)
+            for c in (ca, cc, cf):
+                c[:nc] = c[keep]
+            pruned = None
+        d = cs[t] - cc[:nc]
+        d *= d
+        d /= t - ca[:nc]
+        v = np.subtract(cf[:nc], d, out=d)
+        j = int(v.argmin())
+        F[t], last[t] = float(v[j]) + cs2[t] + penalty, int(ca[j])
+        # PELT pruning: a start that is worse than a change at t can't win any more once a segment
+        # beginning at t can be min_size long; until then it has to stay
+        if pruned is None and nc > 32 and t % 32 == 0:
+            pruned = (t + min_size, nc, np.flatnonzero(v <= v[j] + penalty))
     cps, t = [], n
     while t > 0:
-        t = int(last[t])
+        t = last[t]
         if t > 0:
             cps.append(t)
     return sorted(cps)
@@ -246,7 +257,7 @@ def pelt(y: np.ndarray, penalty: float, min_size: int = 2, sigma: float | None =
 
 def steps(trace: Trace, s: ChangePointSettings, k_trace: int = 0) -> StepFit | None:
     z, y = window(trace, s)
-    if z is None or len(y) < 2 * s.min_points:
+    if z is None or len(y) < 2 * max(1, s.min_points):
         return None
     zb, yb = block_average(z, s.max_points), block_average(y, s.max_points)
     m = int(np.ceil(len(y) / max(int(s.max_points), 1)))
@@ -276,6 +287,8 @@ def plateaus(f: StepFit, s: ChangePointSettings) -> np.ndarray:
 
 
 def analyse(traces: list[Trace], s: ChangePointSettings, do_steps: bool = True) -> ChangePointResult:
+    if not s.g_high > s.g_low:
+        raise ValueError("The window must go from high to low log G.")
     rup, stp = [], []
     for k, t in enumerate(traces):
         r = rupture(t, s, k)

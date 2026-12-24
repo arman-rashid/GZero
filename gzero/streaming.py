@@ -60,7 +60,7 @@ def _minmax(y: np.ndarray, k: int) -> np.ndarray:
 
 def chunks(n: int, fs: float, st: StreamSettings):
     """(core start, core stop, read start, read stop) sample ranges covering 0..n."""
-    core = max(1, int(st.chunk_s * fs))
+    core = max(1, int(max(st.chunk_s, 1.0) * fs))       # 0 would mean one sample at a time
     margin = max(0, int(st.margin_s * fs))
     for a in range(0, n, core):
         b = min(n, a + core)
@@ -114,11 +114,14 @@ def stream_traces(rec: Recording, ss: tr.SegmentSettings, start_index: int = 0, 
     path = rec.meta["source"]
     cs = ConversionSettings.from_dict(rec.meta["conversion"])
     st = StreamSettings(**rec.meta["stream"])
-    traces, holds, too_long = [], [], 0
+    traces, holds, too_long, before = [], [], 0, None
     with bj_io.TdmsReader(path) as r:
         n, fs = r.n, r.fs
         for a, b, ra, rb in chunks(n, fs, st):
-            part = tdms_to_recording(r.data(ra, rb), cs)
+            td = r.data(ra, rb)
+            td.channels.before = before         # the margins overlap: don't read them twice
+            part = tdms_to_recording(td, cs)
+            td.channels.before, before = None, td.channels
             part.name = rec.name
             t, h = tr.extract_traces(part, ss, start_index=0)
             for x in t + h:

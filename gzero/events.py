@@ -29,11 +29,13 @@ used in the paper for the mechanical modulation (SI Fig. S23).
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict, field
+from functools import lru_cache
 
 import numpy as np
 from scipy.optimize import curve_fit
 from scipy.signal import butter, find_peaks, sosfiltfilt
 
+from .analysis import bin_index
 from .traces import Trace
 
 
@@ -104,25 +106,35 @@ def savgol_smooth(y: np.ndarray, side: int, order: int) -> np.ndarray:
     w = 2 * side + 1
     if order >= w or len(y) <= w:
         return np.asarray(y, float)
-    x = np.linspace(-1, 1, w)
-    A = np.polynomial.legendre.legvander(x, order)
-    Q, _ = np.linalg.qr(A)
-    h = Q @ Q[side]                      # weights of the fitted value at the centre
     yp = np.pad(np.asarray(y, float), side, mode="reflect")
-    return np.convolve(yp, h[::-1], mode="valid")
+    return np.convolve(yp, _savgol_weights(side, order)[::-1], mode="valid")
+
+
+@lru_cache(maxsize=32)
+def _savgol_weights(side: int, order: int) -> np.ndarray:
+    """Weights of the fitted value at the centre of the window."""
+    A = np.polynomial.legendre.legvander(np.linspace(-1, 1, 2 * side + 1), order)
+    Q, _ = np.linalg.qr(A)
+    return Q @ Q[side]
+
+
+@lru_cache(maxsize=32)
+def _lowpass(order: int, hz: float, fs: float) -> np.ndarray:
+    return butter(order, hz, fs=fs, output="sos")
 
 
 def filtered(G: np.ndarray, fs: float, s: EventSettings) -> np.ndarray:
     """Butterworth low-pass followed by Savitzky-Golay smoothing of G (in G0)."""
     y = np.asarray(G, float)
     if s.lowpass_hz and s.lowpass_hz < fs / 2 and len(y) > 3 * (2 * s.lowpass_order + 1):
-        sos = butter(int(s.lowpass_order), s.lowpass_hz, fs=fs, output="sos")
-        y = sosfiltfilt(sos, y)
+        y = sosfiltfilt(_lowpass(int(s.lowpass_order), s.lowpass_hz, fs), y)
     return savgol_smooth(y, s.sg_side_points, s.sg_order)
 
 
 def derivative(y: np.ndarray, dt: float) -> np.ndarray:
     """Second-order central difference (one-sided at the ends)."""
+    if not dt > 0:
+        raise ValueError("The dt of the derivative must be above 0.")
     if len(y) < 3:
         return np.zeros(len(y))
     return np.gradient(y, dt, edge_order=2)
@@ -199,7 +211,9 @@ def time_histogram(segments: list[Trace], s: EventSettings, g_min: float = -7.0,
     ge = np.linspace(g_min, g_max, max(4, int(round((g_max - g_min) * s.g_bins_per_decade))) + 1)
     H = np.zeros((len(te) - 1, len(ge) - 1))
     for x in segments:
-        H += np.histogram2d(x.t, x.logG, [te, ge])[0]
+        i, j = bin_index(x.t, te), bin_index(x.logG, ge)
+        ok = (i >= 0) & (i < H.shape[0]) & (j >= 0) & (j < H.shape[1])
+        H += np.bincount(i[ok] * H.shape[1] + j[ok], minlength=H.size).reshape(H.shape)
     H /= len(segments)
     gc = 0.5 * (ge[1:] + ge[:-1])
     mp, sd = np.full(len(te) - 1, np.nan), np.full(len(te) - 1, np.nan)

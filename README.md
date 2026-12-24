@@ -12,7 +12,7 @@ The manual is `docs/User_Manual.pdf` (Help -> User manual in the program).
 
 ## Getting it
 
-**Windows, no Python needed:** download `GZero-v1.5-windows-x64.zip` from the
+**Windows, no Python needed:** download `GZero-v1.6-windows-x64.zip` from the
 [latest release](https://github.com/arman-rashid/GZero/releases/latest), unzip it and
 double-click `GZero\GZero.exe`. Keep the folder together.
 
@@ -47,7 +47,18 @@ The program ends up in `dist/GZero/GZero.exe`. Copy the whole `GZero` folder,
 the exe doesn't work on its own.
 
 `GZero.exe --selftest report.txt` runs everything on simulated data and writes a short
-report. Last line should be `SELFTEST OK`.
+report. Last line should be `SELFTEST OK`. `--parts io,noise` runs only some of the parts,
+`--jobs 1` runs them one after the other.
+
+The tests need pytest and open no windows:
+
+```
+py -m pip install pytest
+py -m pytest tests
+```
+
+**Data at negative bias:** up to version 1.5, conductance calculated from the current was wrong
+(always 100 G0) when the bias was negative. Load or convert such data again with 1.6.
 
 File -> Save results writes the results as text files and every plot as a separate figure
 (Nature format: 89 mm wide, Arial 7 pt, pdf + 600 dpi png) into a `figures` subfolder. The
@@ -63,7 +74,8 @@ GZero.py      start the program (also: py -m gzero)
 build_exe.py        build the Windows exe with PyInstaller
 requirements.txt
 gzero/     the Python package: analysis modules and gui/
-docs/               user manual and the methods note (1.3-1.5): Markdown sources, PDFs,
+tests/              tests of the analysis modules and the GUI (pytest)
+docs/               user manual and the methods note (1.3-1.6): Markdown sources, PDFs,
                     LaTeX layout (latex/) and build_manual.py
                     (pandoc + LaTeX: py docs/build_manual.py)
 ```

@@ -29,6 +29,8 @@ class Project(QObject):
     def add_recordings(self, recs: list[Recording], replace: bool = False):
         if replace:
             self.recordings = []
+            if self.traces or self.holds:       # they belong to the data that is gone
+                self.set_traces([], [])
         names = {r.name for r in self.recordings}
         for r in recs:
             base, k = r.name, 2
@@ -40,9 +42,13 @@ class Project(QObject):
         self.recordings_changed.emit()
 
     def remove_recording(self, name: str):
-        self.recordings = [r for r in self.recordings if r.name != name]
-        self.traces = [t for t in self.traces if t.rec_name != name]
-        self.holds = [h for h in self.holds if h.rec_name != name]
+        self.remove_recordings([name])
+
+    def remove_recordings(self, names):
+        names = set(names)
+        self.recordings = [r for r in self.recordings if r.name not in names]
+        self.traces = [t for t in self.traces if t.rec_name not in names]
+        self.holds = [h for h in self.holds if h.rec_name not in names]
         self.recordings_changed.emit()
         self.traces_changed.emit()
 
@@ -65,8 +71,13 @@ class Project(QObject):
     # traces
     def segment(self, ss: tr.SegmentSettings):
         self.segment_settings = ss
+        self.set_traces(*self.cut_traces(list(self.recordings), ss))
+
+    @staticmethod
+    def cut_traces(recordings, ss: tr.SegmentSettings):
+        """(traces, holds) of the recordings. Doesn't touch the project, so it can run in a worker thread."""
         traces, holds = [], []
-        for rec in self.recordings:
+        for rec in recordings:
             if rec.meta.get("streamed"):
                 # big TDMS file: read it again chunk by chunk
                 t, h = stm.stream_traces(rec, ss, start_index=len(traces))
@@ -76,6 +87,9 @@ class Project(QObject):
                 hh.index = len(holds) + i
             traces += t
             holds += h
+        return traces, holds
+
+    def set_traces(self, traces, holds):
         self.traces, self.holds = traces, holds
         self.n_clusters = 0
         self.traces_changed.emit()

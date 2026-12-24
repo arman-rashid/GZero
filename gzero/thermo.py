@@ -170,9 +170,10 @@ class ThermoResult:
         for d, m, e, n in zip(self.dT_levels, self.v_peak, self.v_err, self.counts):
             lines.append(f"dT = {d:g} K: V = {m:.3f} +/- {e:.3f} uV ({int(n)})")
         if np.isfinite(self.S):
+            how = (f"from the slope of V vs dT (dV/d(dT) = {self.slope:.3f} uV/K, offset {self.intercept:.3f} uV)"
+                   if np.isfinite(self.slope) else "from V/dT at the only temperature difference (offset not known)")
             kind = "hole transport (HOMO)" if self.S > 0 else "electron transport (LUMO)"
-            lines.append(f"<b>S = {self.S:.2f} +/- {self.S_err:.2f} uV/K</b> from the slope of V vs dT "
-                         f"(dV/d(dT) = {self.slope:.3f} uV/K, offset {self.intercept:.3f} uV); {kind}")
+            lines.append(f"<b>S = {self.S:.2f} +/- {self.S_err:.2f} uV/K</b> {how}; {kind}")
         if np.isfinite(self.S_peak):
             lines.append(f"S histogram: peak {self.S_peak:.2f} uV/K, width {self.S_sigma:.2f} uV/K "
                          f"({len(self.S_values)} {s.unit} with dT != 0)")
@@ -209,7 +210,7 @@ def analyse(ds: ThermoDataset, s: ThermoSettings) -> ThermoResult:
     if not V:
         raise ValueError(f"Data set {ds.name}: no data left (check the conductance window).")
     V, D, Gs, F = np.concatenate(V), np.concatenate(D), np.concatenate(Gs), np.concatenate(F)
-    lev = np.round(D / s.dT_step) * s.dT_step
+    lev = np.round(D / s.dT_step) * s.dT_step + 0.0        # + 0: no "-0 K"
     levels, groups, owners = [], {}, {}
     for L in np.unique(lev):
         sel = lev == L

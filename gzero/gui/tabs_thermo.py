@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QComboBox, QFileDialog, QFormLayout, QGroupBox, QI
     QTableWidgetItem
 
 from .. import bj_io, export as ex, figures as figs, style, thermo as th
-from .base import AnalysisTab
+from .base import AnalysisTab, safe_name, unique_name
 from .widgets import PlotPanel, SettingsForm, button_row, error_box, make_button, scroll_panel
 
 THERMO_LABELS = {
@@ -52,6 +52,7 @@ class ThermoTab(AnalysisTab):
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["data set", "files", "dT (K)"])
         self.table.setMinimumHeight(120)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.show_combo = QComboBox()
         self.show_combo.currentIndexChanged.connect(lambda _: self._draw())
         box = QGroupBox("Data sets")
@@ -81,17 +82,29 @@ class ThermoTab(AnalysisTab):
                                             1000, 2)
             if not ok:
                 return
-        files, bad = [], []
-        for p in paths:
-            try:
-                files.append(th.load_file(p, s, dT))
-            except Exception as exc:  # noqa: BLE001
-                bad.append(f"{os.path.basename(p)}: {exc}")
-        if bad:
-            error_box(self, self.title, "Some files could not be read:\n" + "\n".join(bad[:20]))
-        if files:
-            self.datasets.append(th.ThermoDataset(name, files))
-            self._refresh()
+
+        def job():
+            files, bad = [], []
+            for p in paths:
+                try:
+                    files.append(th.load_file(p, s, dT))
+                except Exception as exc:  # noqa: BLE001
+                    bad.append(f"{os.path.basename(p)}: {exc}")
+            return files, bad
+
+        def done(res):
+            files, bad = res
+            if bad:
+                error_box(self, self.title, "Some files could not be read:\n" + "\n".join(bad[:20]))
+            if files:
+                self.datasets.append(th.ThermoDataset(self._unique(name), files))
+                self._refresh()
+
+        self.background(job, on_done=done, busy=f"Loading {len(paths)} file(s) ...", key=None)
+
+    def _unique(self, name):
+        # results and file names go by the name of the data set
+        return unique_name(name, [d.name for d in self.datasets])
 
     def add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Thermovoltage files", self.main.last_dir,
@@ -113,14 +126,18 @@ class ThermoTab(AnalysisTab):
 
     def add_simulated(self):
         k = len(self.datasets)
-        self.datasets.append(th.ThermoDataset(f"sim S=10 ({k + 1})", th.simulate(S=10.0, seed=k)))
+        self.datasets.append(th.ThermoDataset(self._unique(f"sim S=10 ({k + 1})"), th.simulate(S=10.0, seed=k)))
         self._refresh()
 
     def remove(self):
-        for r in sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True):
+        rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
+        for r in rows:
             self.results.pop(self.datasets[r].name, None)
             del self.datasets[r]
-        self._refresh()
+        if rows:
+            self._refresh()
+            self._report()
+            self._draw()
 
     def _refresh(self):
         self.table.setRowCount(len(self.datasets))
@@ -149,26 +166,30 @@ class ThermoTab(AnalysisTab):
         sets = list(self.datasets)
 
         def job():
-            out, errs = {}, []
+            out, errs = [], []
             for d in sets:
                 try:
-                    out[d.name] = th.analyse(d, s)
+                    out.append((d, th.analyse(d, s)))
                 except Exception as exc:  # noqa: BLE001
                     errs.append(f"{d.name}: {exc}")
             return out, errs
 
         def done(res):
-            self.results, errs = res
+            out, errs = res
+            self.results = {d.name: r for d, r in out if any(d is x for x in self.datasets)}
             if errs:
                 error_box(self, self.title, "\n".join(errs))
-            lines = []
-            for d in self.datasets:
-                if d.name in self.results:
-                    lines += self.results[d.name].summary_lines()
-            self.result_label.setText("<br>".join(lines))
+            self._report()
             self._draw()
 
         self.background(job, on_done=done, busy="Analysing thermovoltages ...")
+
+    def _report(self):
+        lines = []
+        for d in self.datasets:
+            if d.name in self.results:
+                lines += self.results[d.name].summary_lines()
+        self.result_label.setText("<br>".join(lines))
 
     def current(self):
         return self.results.get(self.show_combo.currentText())
@@ -186,19 +207,19 @@ class ThermoTab(AnalysisTab):
     # export
     def figure_prefix(self, prefix):
         r = self.current()
-        return f"{prefix}_Thermo_{_safe(r.name)}" if r is not None else prefix
+        return f"{prefix}_Thermo_{safe_name(r.name)}" if r is not None else prefix
 
     def export_figures(self, folder, prefix):
         files = []
         for name, r in self.results.items():
             files += style.export_panels(figs.thermo(r), os.path.join(folder, "figures"),
-                                         f"{prefix}_Thermo_{_safe(name)}", self.main.figure_settings)
+                                         f"{prefix}_Thermo_{safe_name(name)}", self.main.figure_settings)
         return files
 
     def export(self, folder, prefix):
         files = []
         for name, r in self.results.items():
-            tag = f"{prefix}_Thermo_{_safe(name)}"
+            tag = f"{prefix}_Thermo_{safe_name(name)}"
             f1 = os.path.join(folder, f"{tag}_peaks.txt")
             ex.save_columns(f1, ["dT_K", "V_peak_uV", "V_sigma_uV", "V_peak_err_uV", r.settings.unit],
                             r.dT_levels, r.v_peak, r.v_sigma, r.v_err, r.counts)
@@ -219,7 +240,3 @@ class ThermoTab(AnalysisTab):
                                  + ["settings: " + str(r.settings.to_dict())], f"{tag}_summary.txt")
             files += [f1, f2, f4]
         return files
-
-
-def _safe(name: str) -> str:
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)

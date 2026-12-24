@@ -119,7 +119,10 @@ def load_junctions(path: str, s: EGaInSettings) -> list[Junction]:
     I = tab.get(s.current_column)
     if V is None or I is None:
         raise ValueError(f"{os.path.basename(path)}: bias or current column missing.")
-    return [_junction(base, V, I, s)]
+    jn = _junction(base, V, I, s)
+    if not len(jn.V):
+        raise ValueError(f"{os.path.basename(path)}: no numbers in the bias / current columns.")
+    return [jn]
 
 
 def load_junction(path: str, s: EGaInSettings) -> Junction:
@@ -130,10 +133,12 @@ def load_junction(path: str, s: EGaInSettings) -> Junction:
 def split_sweeps(V: np.ndarray, min_points: int = 4) -> list[tuple[int, int]]:
     """(start, stop) of every monotonic piece of the bias (EGaIn bias is a clean staircase)."""
     d = np.sign(np.diff(V))
-    # carry the last non-zero direction through repeated bias values
-    for i in range(1, len(d)):
-        if d[i] == 0:
-            d[i] = d[i - 1]
+    # carry the last non-zero direction through repeated bias values (at the start: the first one,
+    # so that a hold before the first sweep belongs to that sweep)
+    moving = np.flatnonzero(d)
+    if len(moving):
+        last = np.searchsorted(moving, np.arange(len(d)), side="right") - 1
+        d = d[moving[np.maximum(last, 0)]]
     turns = np.flatnonzero(d[1:] != d[:-1]) + 1
     edges = np.r_[0, turns, len(V) - 1]
     return [(a, b + 1) for a, b in zip(edges[:-1], edges[1:]) if b + 1 - a >= min_points]
@@ -173,10 +178,11 @@ class EGaInResult:
                  f"{100 * self.n_working / n if n else np.nan:.0f} %, {len(self.logJ)} sweeps",
                  f"at {self.grid[k]:+.2f} V: <log|J|> = {self.mu[k]:.2f}, sigma_log = {self.sigma[k]:.2f}, "
                  f"{100 * (1 - s.alpha):.0f} % CI +/- {self.ci[k]:.2f} (J in A/cm2)"]
-        r = self.logR.get(round(abs(s.v_report), 6))
+        vk = abs(self.grid[k])
+        r = self.logR.get(round(float(vk), 6))
         if r is not None and len(r):
             mu, sg, _ = gauss_fit(r, s.bins_per_decade)
-            lines.append(f"log R at {abs(s.v_report):.2f} V: {mu:.2f} +/- {sg:.2f} (R = {10 ** mu:.3g}, "
+            lines.append(f"log R at {vk:.2f} V: {mu:.2f} +/- {sg:.2f} (R = {10 ** mu:.3g}, "
                          f"{len(r)} cycles)")
         for name, v in (("V_trans+", self.vt_plus), ("V_trans-", self.vt_minus)):
             v = v[np.isfinite(v)]
@@ -205,7 +211,8 @@ def gauss_fit(values, bins_per_decade: int = 10):
     try:
         popt, _ = curve_fit(lambda x, a, m, s_: a * np.exp(-(x - m) ** 2 / (2 * s_ ** 2)), c, h,
                             p0=[h.max(), mu, sg], maxfev=5000)
-        if v.min() - 1 <= popt[1] <= v.max() + 1:
+        # with a handful of values the fit can run away (sigma of many decades): keep mean and SD then
+        if v.min() - 1 <= popt[1] <= v.max() + 1 and abs(popt[2]) <= np.ptp(v) + w:
             mu, sg = float(popt[1]), float(abs(popt[2]))
     except (RuntimeError, ValueError):
         pass
@@ -244,8 +251,11 @@ def analyse(ds: Dataset, s: EGaInSettings) -> EGaInResult:
             v, lj = j.V[a:b], np.log10(np.clip(np.abs(j.J[a:b]), 1e-300, None))
             order = np.argsort(v)
             v, lj = v[order], lj[order]
-            row = np.interp(grid, v, lj, left=np.nan, right=np.nan)
-            row[(grid < v.min() - 1e-9) | (grid > v.max() + 1e-9)] = np.nan
+            row = np.interp(grid, v, lj)
+            row[(grid < v[0] - 1e-9) | (grid > v[-1] + 1e-9)] = np.nan
+            zero = lj < -299                 # J = 0 has no logarithm: no values from there or next to it
+            if zero.any():
+                row[np.interp(grid, v, zero.astype(float)) > 1e-9] = np.nan
             row[np.isclose(grid, 0.0)] = np.nan          # log|J| at 0 V is meaningless
             rows.append(row)
             owner.append(ji)
@@ -257,6 +267,8 @@ def analyse(ds: Dataset, s: EGaInSettings) -> EGaInResult:
     owner = np.array(owner)
     n_working = len(ds.junctions) - shorts
     mu, sg, ci, cnt = (np.full(len(grid), np.nan) for _ in range(4))
+    dof = n_working - 1
+    tq = stats.t.ppf(1 - s.alpha / 2, dof) if dof > 0 else np.nan
     for k in range(len(grid)):
         col = L[:, k]
         col = col[np.isfinite(col)]
@@ -264,8 +276,8 @@ def analyse(ds: Dataset, s: EGaInSettings) -> EGaInResult:
         if len(col) < 2:
             continue
         mu[k], sg[k], _ = gauss_fit(col, s.bins_per_decade)
-        dof = max(1, n_working - 1)
-        ci[k] = stats.t.ppf(1 - s.alpha / 2, dof) * sg[k] / np.sqrt(dof)
+        if dof > 0:                      # one junction says nothing about the spread between junctions
+            ci[k] = tq * sg[k] / np.sqrt(dof)
     # rectification per cycle
     logR = {}
     C = np.vstack(cyc_rows) if cyc_rows else np.zeros((0, len(grid)))
@@ -298,17 +310,20 @@ def fit_beta(results: list[EGaInResult], v: float):
 
     beta is in 1/(unit of length): log10 J = log10 J0 - beta d / ln 10. Each point is weighted by
     the standard error of its mean, sigma_log / sqrt(n_j - 1) with n_j the working junctions.
+    All sets are compared at the same bias: the grid bias nearest to v that every one of them
+    reaches (returned as "v"). None if there are fewer than two different lengths.
     """
     pts = []
+    results = [r for r in results if r.length is not None]
+    if results:
+        v = min((float(r.grid[r.at(v)]) for r in results), key=abs)
     for r in results:
-        if r.length is None:
-            continue
         k = r.at(v)
         if np.isfinite(r.mu[k]):
             sg = r.sigma[k] if np.isfinite(r.sigma[k]) and r.sigma[k] > 0 else 1.0
             sem = sg / np.sqrt(max(1, r.n_working - 1))
             pts.append((r.length, r.mu[k], sg, r.name, sem))
-    if len(pts) < 2:
+    if len({p[0] for p in pts}) < 2:
         return None
     d = np.array([p[0] for p in pts], float)
     y = np.array([p[1] for p in pts], float)

@@ -39,10 +39,11 @@ window. Two ways to compute it, which agree to better than 1e-9:
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict
+from functools import lru_cache
 
 import numpy as np
-from scipy.optimize import least_squares
-from scipy.signal import fftconvolve
+from scipy import fft as sfft
+from scipy.optimize import curve_fit, least_squares
 from scipy.special import psi
 
 from . import G0
@@ -107,6 +108,14 @@ def slm_current(V, eps0, Gamma, a=0.0, n=1.0, T=0.0):
     return n * G0 * (_occupied(V / 2 - e, Gamma, kT) - _occupied(-V / 2 - e, Gamma, kT))
 
 
+@lru_cache(maxsize=2)
+def _thermal_kernel(half: int, h: float, kT: float, nfft: int):
+    """FFT of -df/dE on the energy grid; the same for every evaluation of a fit."""
+    u = np.arange(-half, half + 1) * h
+    w = 1.0 / (4 * kT * np.cosh(u / (2 * kT)) ** 2) * h
+    return sfft.rfft(w / w.sum(), nfft)
+
+
 def slm_current_grid(V, eps0, Gamma, a=0.0, n=1.0, T=0.0, step_meV=0.02, e_min=-10.0, e_max=10.0):
     """The same current from the Landauer integral on an energy grid (Rashid et al. 2025, SI 2.4).
 
@@ -118,16 +127,20 @@ def slm_current_grid(V, eps0, Gamma, a=0.0, n=1.0, T=0.0, step_meV=0.02, e_min=-
     Gamma, eps0 = abs(Gamma), abs(eps0)
     h = step_meV * 1e-3
     E = np.arange(e_min, e_max + h / 2, h)
-    tr = Gamma ** 2 / ((E - eps0) ** 2 + Gamma ** 2)
-    C = np.concatenate([[0.0], np.cumsum(0.5 * (tr[1:] + tr[:-1]) * h)])
     kT = KB_EV * T
-    if kT > 0:
-        half = min(int(np.ceil(40 * kT / h)), len(E) // 2 - 1)
-        u = np.arange(-half, half + 1) * h
-        w = 1.0 / (4 * kT * np.cosh(u / (2 * kT)) ** 2) * h
-        C = fftconvolve(C, w / w.sum(), mode="same")
+    half = min(int(np.ceil(40 * kT / h)), len(E) // 2 - 1) if kT > 0 else 0
     # level at eps0 + a V: same as shifting both chemical potentials by -a V
     mu_l, mu_r = V / 2 - a * V, -V / 2 - a * V
+    # only the energies within the thermal smearing of the bias window count (C is needed up to a constant)
+    lo, hi = min(mu_l.min(), mu_r.min()), max(mu_l.max(), mu_r.max())
+    i0, i1 = np.searchsorted(E, lo) - half - 2, np.searchsorted(E, hi) + half + 3
+    if i0 >= 0 and i1 <= len(E):
+        E = E[i0:i1]
+    tr = Gamma ** 2 / ((E - eps0) ** 2 + Gamma ** 2)
+    C = np.concatenate([[0.0], np.cumsum(0.5 * (tr[1:] + tr[:-1]) * h)])
+    if kT > 0:
+        nfft = sfft.next_fast_len(len(C) + 2 * half, True)
+        C = sfft.irfft(sfft.rfft(C, nfft) * _thermal_kernel(half, h, kT, nfft), nfft)[half:half + len(E)]
     return n * G0 * (np.interp(mu_l, E, C) - np.interp(mu_r, E, C))
 
 
@@ -163,7 +176,11 @@ class SLMFit:
 def low_bias_conductance(V, I, frac: float = 0.15) -> float:
     """Slope of I(V) through |V| < frac max|V|, in G0."""
     V, I = np.asarray(V, float), np.asarray(I, float)
-    sel = np.abs(V) <= frac * np.nanmax(np.abs(V))
+    ok = np.isfinite(V) & np.isfinite(I)
+    V, I = V[ok], I[ok]
+    if len(V) < 3:
+        return np.nan
+    sel = np.abs(V) <= frac * np.max(np.abs(V))
     if np.count_nonzero(sel) < 3 or np.ptp(V[sel]) == 0:
         return np.nan
     return float(np.polyfit(V[sel], I[sel], 1)[0] / G0)
@@ -184,9 +201,9 @@ def fit_slm(V, I, s: IVModelSettings, sigma=None, grid: bool = False) -> SLMFit:
     if s.fit_v_max is not None:
         ok &= np.abs(V) <= s.fit_v_max
     V, I = V[ok], I[ok]
-    if len(V) < 8 or np.ptp(V) <= 0:
+    if len(V) < 8 or np.ptp(V) <= 0 or not np.any(I):      # no current: nothing to fit
         return SLMFit()
-    scale = np.max(np.abs(I)) or 1.0
+    scale = np.max(np.abs(I))
     wts = np.ones(len(V))
     if sigma is not None and s.weight_by_sigma:
         sg = sigma[ok]
@@ -263,6 +280,8 @@ def most_probable_curve(curves, s: IVModelSettings):
     I = np.concatenate([c.I for c in curves])
     ok = np.isfinite(V) & np.isfinite(I)
     V, I = V[ok], I[ok]
+    if not len(V):
+        return None
     edges = np.linspace(V.min(), V.max(), int(s.mp_v_bins) + 1)
     k = np.clip(np.digitize(V, edges) - 1, 0, len(edges) - 2)
     vc, mu, sd, cnt = [], [], [], []
@@ -277,7 +296,6 @@ def most_probable_curve(curves, s: IVModelSettings):
         c = 0.5 * (e[1:] + e[:-1])
         m, sg = c[np.argmax(h)], np.std(ij)
         try:
-            from scipy.optimize import curve_fit
             popt, _ = curve_fit(lambda x, A, m_, s_: A * np.exp(-(x - m_) ** 2 / (2 * s_ ** 2)), c, h,
                                 p0=[h.max(), m, max(sg, 1e-30)], maxfev=2000)
             if lo <= popt[1] <= hi:

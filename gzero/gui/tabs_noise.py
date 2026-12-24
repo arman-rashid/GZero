@@ -68,6 +68,15 @@ def _recording_box(tab, combo):
     return box
 
 
+def time_range(tab):
+    """(from, to) of the recording box, None (after a message) if a number is unfinished."""
+    try:
+        return tab.t_from.value(), tab.t_to.value()
+    except ValueError:
+        error_box(tab, "Invalid setting", "Invalid value for 'from' or 'to'.")
+        return None
+
+
 def _fill_recordings(project, combo):
     cur = combo.currentText()
     combo.clear()
@@ -509,8 +518,10 @@ class IVTab(AnalysisTab):
         name = self.rec.currentText()
         if s is None or not name:
             return
-        t0, t1 = self.t_from.value(), self.t_to.value()
-        self.background(lambda: iv.curves_from_recording(self.project.full_recording(name, t0, t1), s),
+        span = time_range(self)
+        if span is None:
+            return
+        self.background(lambda: iv.curves_from_recording(self.project.full_recording(name, *span), s),
                         on_done=lambda c: self._done(c, s), busy="Finding I-V sweeps ...")
 
     def _done(self, curves, s):
@@ -539,10 +550,13 @@ class IVTab(AnalysisTab):
         if not self.curves:
             error_box(self, self.title, "Find the I-V curves first (Analyse I-V).")
             return
-        self.background(ivm.analyse, self.curves, ms, iv.mean_curve, on_done=self._models_done,
-                        busy="Fitting the single-level model ...")
+        curves = self.curves
+        self.background(ivm.analyse, curves, ms, iv.mean_curve, on_done=lambda r: self._models_done(r, curves),
+                        busy="Fitting the single-level model ...", key="models")
 
-    def _models_done(self, res):
+    def _models_done(self, res, curves):
+        if curves is not self.curves:       # "Analyse I-V" was run again meanwhile
+            return
         self.models = res
         self.model_label.setText("<br>".join(res.summary_lines()) or "No fit converged.")
         self._draw()
@@ -635,10 +649,12 @@ class ModulationTab(AnalysisTab):
         name = self.rec.currentText()
         if ms is None or not name:
             return
-        t0, t1 = self.t_from.value(), self.t_to.value()
+        span = time_range(self)
+        if span is None:
+            return
 
         def job():
-            rec = self.project.full_recording(name, t0, t1)
+            rec = self.project.full_recording(name, *span)
             return rec, md.lockin(rec, ms)
 
         self.background(job, on_done=self._done, busy="Demodulating ...")

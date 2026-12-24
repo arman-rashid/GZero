@@ -3,18 +3,18 @@
 from __future__ import annotations
 
 import os
+from collections import defaultdict
 
 import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-    QSpinBox, QSplitter, QVBoxLayout, QWidget, QAbstractItemView,
+    QMessageBox, QSpinBox, QSplitter, QVBoxLayout, QWidget, QAbstractItemView,
 )
 
 from .. import bj_io, conversion as cv, figures as figs, simulation as sim
-from ..analysis import centers
-from .base import AnalysisTab
+from .base import AnalysisTab, unique_name
 from .widgets import PlotPanel, SettingsForm, button_row, decimate_for_plot, error_box, make_button, scroll_panel
 
 FILTER_KINDS = ["none", "savgol", "median", "moving average"]
@@ -295,12 +295,12 @@ class ConvertTab(AnalysisTab):
                 td.channels = dict(td.channels.items())   # read the rest while the file is open
             return td, rec
 
-        self.background(job, on_done=self._plot_preview, busy="Converting ...")
+        self.background(job, on_done=self._plot_preview, busy="Converting ...", key="preview")
 
     def _plot_preview(self, res):
         td, rec = res
+        self.plot.clear()
         fig = self.plot.figure
-        fig.clear()
         ax = fig.subplots(3, 1, sharex=True)
         t = rec.time
         raw = rec.meta.get("current_channels", []) + [rec.meta.get("conductance_channel")]
@@ -334,6 +334,9 @@ class ConvertTab(AnalysisTab):
         if not paths:
             error_box(self, self.title, "Add TDMS files first.")
             return
+        if self.running("convert"):
+            error_box(self, self.title, "The files are still being converted.")
+            return
         cs = self.form_value("conversion")
         if cs is None:
             return
@@ -343,19 +346,41 @@ class ConvertTab(AnalysisTab):
             return
         csv = self.also_csv.isChecked()
 
-        def job():
-            written = []
-            for p in paths:
-                written += convert_tdms_files(p, cs, out, csv)
-            return written
+        names = []      # files with the same name from different folders must not overwrite each other
+        for p in paths:
+            names.append(unique_name(os.path.splitext(os.path.basename(p))[0], names))
+        old = [n + e for n in names for e in ((".cvr", ".csv") if csv else (".cvr",))
+               if os.path.exists(os.path.join(out, n + e))]
+        if old:
+            ans = QMessageBox.question(self, "Files already exist",
+                                       f"{len(old)} of the files already exist in this folder, e.g. {old[0]}.\n"
+                                       "Overwrite them?", QMessageBox.Yes | QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                return
 
-        self.background(job, on_done=lambda w: self.status(f"Wrote {len(w)} files to {out}"),
-                        busy=f"Converting {len(paths)} files ...")
+        def job():
+            written, errors = [], []
+            for p, name in zip(paths, names):
+                try:
+                    written += convert_tdms_files(p, cs, out, csv, name=name)
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"{os.path.basename(p)}: {exc}")
+            return written, errors
+
+        def done(res):
+            written, errors = res
+            self.status(f"Wrote {len(written)} files to {out}")
+            if errors:
+                error_box(self, "Some files could not be converted", "\n".join(errors))
+
+        self.background(job, on_done=done, busy=f"Converting {len(paths)} files ...", key="convert")
 
     def load_into_project(self):
         paths = self.paths()
         if not paths:
             error_box(self, self.title, "Add TDMS files first.")
+            return
+        if self.running("load"):
             return
         cs = self.form_value("conversion")
         if cs is None:
@@ -367,29 +392,52 @@ class ConvertTab(AnalysisTab):
             return
         self.project.stream_settings = st
 
-        def job():
-            return [r for p in paths for r in cv.load_recordings(p, None, cs, st)]
-
-        def done(recs):
+        def done(res):
+            recs, errors = res
+            if errors:
+                error_box(self, "Some files could not be read", "\n".join(errors))
+            if not recs:
+                return
             self.project.add_recordings(recs)
             self.main.show_tab("Data & Traces")
             self.status(f"Loaded {len(recs)} recordings. Detect the traces in the Data & Traces tab.")
 
-        self.background(job, on_done=done, busy="Converting ...")
+        self.background(load_files, paths, None, cs, st, on_done=done, busy="Converting ...", key="load")
 
 
 PREVIEW_S = 120.0       # the Convert tab previews this much of a file
 
 
-def convert_tdms_files(path, cs, out, csv=False, chunk_s=120.0, pad=2000):
+def load_files(paths, cols, conv, st):
+    """(recordings, error texts): a file that can't be read doesn't stop the others."""
+    recs, errors = [], []
+    for p in paths:
+        try:
+            recs.extend(cv.load_recordings(p, cols, conv, st))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{os.path.basename(p)}: {exc}")
+    return recs, errors
+
+
+def convert_tdms_files(path, cs, out, csv=False, chunk_s=120.0, pad=2000, name=None):
     """TDMS -> .cvr (and .csv) written piece by piece, so the file size doesn't matter.
     Each piece is converted with pad samples on both sides, which are dropped again, so
-    the filters see the same neighbours as in a conversion of the whole file."""
+    the filters see the same neighbours as in a conversion of the whole file. The files get
+    their final names when they are complete."""
+    base = os.path.join(out, name or os.path.splitext(os.path.basename(path))[0])
+    with bj_io.replacing(base + ".cvr") as cvr:
+        if not csv:
+            _write_converted(path, cs, cvr, None, chunk_s, pad)
+            return [base + ".cvr"]
+        with bj_io.replacing(base + ".csv") as table:
+            _write_converted(path, cs, cvr, table, chunk_s, pad)
+    return [base + ".cvr", base + ".csv"]
+
+
+def _write_converted(path, cs, cvr, table, chunk_s, pad):
     import pandas as pd
-    name = os.path.splitext(os.path.basename(path))[0]
-    base = os.path.join(out, name)
-    with bj_io.TdmsReader(path) as r, open(base + ".cvr", "w", newline="") as fc:
-        fv = open(base + ".csv", "w", newline="") if csv else None
+    with bj_io.TdmsReader(path) as r, open(cvr, "w", newline="") as fc:
+        fv = open(table, "w", newline="") if table else None
         try:
             step = max(1, int(chunk_s * r.fs))
             for a in range(0, r.n, step):
@@ -410,7 +458,6 @@ def convert_tdms_files(path, cs, out, csv=False, chunk_s=120.0, pad=2000):
         finally:
             if fv is not None:
                 fv.close()
-    return [base + ".cvr"] + ([base + ".csv"] if csv else [])
 
 
 # Data & Traces tab (loading, cutting, trace browser)
@@ -499,6 +546,7 @@ class DataTab(AnalysisTab):
             sc.setContext(Qt.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
 
+        self._shown = None          # (recording, log G curve, piezo curve) of the overview
         project.recordings_changed.connect(self._refresh_list)
         project.traces_changed.connect(self._after_segment)
 
@@ -530,24 +578,17 @@ class DataTab(AnalysisTab):
         self.project.column_settings = cols
         self.project.stream_settings = st
 
-        def job():
-            recs, errors = [], []
-            for p in paths:
-                try:
-                    recs.extend(cv.load_recordings(p, cols, conv, st))
-                except Exception as exc:  # noqa: BLE001
-                    errors.append(f"{os.path.basename(p)}: {exc}")
-            return recs, errors
-
         def done(res):
             recs, errors = res
-            self.project.add_recordings(recs)
+            if recs:
+                self.project.add_recordings(recs)
             if errors:
                 error_box(self, "Some files could not be read", "\n".join(errors))
             if recs and not self.project.traces:
                 self.segment()
 
-        self.background(job, on_done=done, busy=f"Loading {len(paths)} file(s) ...")
+        self.background(load_files, paths, cols, conv, st, on_done=done, busy=f"Loading {len(paths)} file(s) ...",
+                        key=None)
 
     def show_columns(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -561,11 +602,12 @@ class DataTab(AnalysisTab):
             self.summary.setText(f"<b>{os.path.basename(path)}</b> ({len(table.columns)} columns{fs}):<br>"
                                  + table.describe(200))
 
-        self.background(bj_io.read_table, path, on_done=done, busy="Reading ...")
+        self.background(bj_io.read_table, path, on_done=done, busy="Reading ...", key="columns")
 
     def remove_selected(self):
-        for it in self.rec_list.selectedItems():
-            self.project.remove_recording(it.data(Qt.UserRole))
+        names = [it.data(Qt.UserRole) for it in self.rec_list.selectedItems()]
+        if names:
+            self.project.remove_recordings(names)
 
     def clear_all(self):
         self.project.recordings, self.project.traces, self.project.holds = [], [], []
@@ -585,9 +627,9 @@ class DataTab(AnalysisTab):
                         f"\ncalculated: {', '.join(r.meta['calculated']) or 'nothing'}")
             it.setToolTip(tip)
             self.rec_list.addItem(it)
-        self.rec_list.blockSignals(False)
         if self.project.recordings:
             self.rec_list.setCurrentRow(0)
+        self.rec_list.blockSignals(False)
         self.plot_overview()
 
     # segment
@@ -598,7 +640,15 @@ class DataTab(AnalysisTab):
         ss = self.form_value("segmentation")
         if ss is None:
             return
-        self.background(lambda: self.project.segment(ss), busy="Detecting traces ...")
+        self.project.segment_settings = ss
+        recs = list(self.project.recordings)
+
+        def done(res):
+            # recordings removed or replaced meanwhile: their traces go too
+            names = {r.name for r in recs if any(r is q for q in self.project.recordings)}
+            self.project.set_traces(*([t for t in ts if t.rec_name in names] for ts in res))
+
+        self.background(self.project.cut_traces, recs, ss, on_done=done, busy="Detecting traces ...")
 
     def _after_segment(self):
         self.summary.setText(self.project.summary_text())
@@ -610,44 +660,53 @@ class DataTab(AnalysisTab):
 
     def _browser_range(self):
         n = len(self._browser_list())
+        self.idx.blockSignals(True)
         self.idx.setRange(0, max(0, n - 1))
+        self.idx.blockSignals(False)
         self.plot_trace()
 
     # plots
     def plot_overview(self):
+        self.overview.when_visible(self._draw_overview)
+
+    def _signals(self, rec):
+        """Overview curves of a recording, kept until another one is shown (long signals: slow)."""
+        if self._shown is None or self._shown[0] is not rec:
+            t = rec.time
+            piezo = decimate_for_plot(t, rec.piezo) if rec.piezo is not None else None
+            self._shown = rec, decimate_for_plot(t, rec.logG()), piezo
+        return self._shown[1:]
+
+    def _draw_overview(self):
         fig = self.overview.figure
         fig.clear()
         item = self.rec_list.currentItem()
         rec = self.project.recording(item.data(Qt.UserRole)) if item else None
         if rec is None:
+            self._shown = None
             self.overview.draw()
             return
         ax = fig.add_subplot(111)
-        t = rec.time
-        x, y = decimate_for_plot(t, rec.logG())
-        ax.plot(x, y, lw=0.4, color="k")
+        curve, piezo = self._signals(rec)
+        ax.plot(*curve, lw=0.4, color="k")
         colors = {"break": "tab:red", "make": "tab:blue"}
         fs = rec.meta.get("fs_full", rec.fs)      # trace indices are at the file's sampling rate
         spans = [(t_.start / fs, t_.stop / fs, colors.get(t_.kind, "y"), 0.15 if t_.selected else 0.05)
                  for t_ in self.project.traces if t_.rec_name == rec.name]
         spans += [(h.start / fs, h.stop / fs, "0.5", 0.15) for h in self.project.holds if h.rec_name == rec.name]
-        if len(spans) > 3000:
-            # thousands of axvspans are slow: draw them as one broken bar per colour instead
-            from collections import defaultdict
-            groups = defaultdict(list)
-            for a, b, c, al in spans:
-                groups[(c, al)].append((a, b - a))
-            for (c, al), xr in groups.items():
-                ax.broken_barh(xr, (0, 1), transform=ax.get_xaxis_transform(), color=c, alpha=al, lw=0)
-        else:
-            for a, b, c, al in spans:
-                ax.axvspan(a, b, color=c, alpha=al, lw=0)
+        # one broken bar per colour: an axvspan per trace is slow
+        groups = defaultdict(list)
+        for a, b, c, al in spans:
+            groups[(c, al)].append((a, b - a))
+        ylim = ax.get_ylim()
+        for (c, al), xr in groups.items():
+            ax.broken_barh(xr, (0, 1), transform=ax.get_xaxis_transform(), color=c, alpha=al, lw=0)
+        ax.set_ylim(ylim)       # the bars must not change it
         ax.set_xlabel("time (s)")
         ax.set_ylabel("log(G/G$_0$)")
-        if rec.piezo is not None:
+        if piezo is not None:
             ax2 = ax.twinx()
-            x, y = decimate_for_plot(t, rec.piezo)
-            ax2.plot(x, y, lw=0.6, color="tab:purple", alpha=0.6)
+            ax2.plot(*piezo, lw=0.6, color="tab:purple", alpha=0.6)
             ax2.set_ylabel("piezo (nm)", color="tab:purple")
         ax.set_title(f"{rec.name}: red = breaking, blue = making, grey = hold (faint = rejected)",
                      fontsize=9)
@@ -659,6 +718,9 @@ class DataTab(AnalysisTab):
         return lst[i] if 0 <= i < len(lst) else None
 
     def plot_trace(self):
+        self.trace_plot.when_visible(self._draw_trace)
+
+    def _draw_trace(self):
         fig = self.trace_plot.figure
         fig.clear()
         t = self.current_trace()
@@ -674,7 +736,7 @@ class DataTab(AnalysisTab):
         ax.set_ylabel("log(G/G$_0$)")
         edges = np.linspace(min(-7, t.logG.min()), max(1, t.logG.max()), 161)
         h = np.histogram(t.logG, edges)[0]
-        axh.barh(centers(edges), h, height=edges[1] - edges[0], color="0.4")
+        axh.stairs(h, edges, orientation="horizontal", fill=True, color="0.4")
         axh.set_xlabel("counts")
         state = "GOOD" if t.selected else f"BAD ({t.reason or 'manual'})"
         if t.manual is not None:
@@ -692,9 +754,10 @@ class DataTab(AnalysisTab):
         self.project.selection_changed.emit()
         if self.only_sel.isChecked():
             self._browser_range()
+        elif self.idx.value() < self.idx.maximum():
+            self.idx.setValue(self.idx.value() + 1)     # plots the next trace
         else:
             self.plot_trace()
-            self.idx.setValue(self.idx.value() + 1)
 
     def overlay(self):
         lst = self.project.selected()
@@ -773,8 +836,8 @@ class SimulationTab(AnalysisTab):
         self.background(sim.simulate, s, on_done=done, busy="Simulating ...")
 
     def _plot(self, rec):
+        self.plot.clear()
         fig = self.plot.figure
-        fig.clear()
         ax = fig.subplots(2, 1, sharex=True)
         n = min(rec.n, int(rec.fs * 30))
         t = rec.time[:n]

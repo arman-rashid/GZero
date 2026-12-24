@@ -14,7 +14,6 @@ Two ways to get n:
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass, asdict, field
 
 import numpy as np
@@ -157,11 +156,23 @@ def _psd(x: np.ndarray, fs: float, ns: NoiseSettings):
     return signal.welch(x, fs, nperseg=nper, detrend=ns.detrend, window=ns.psd_window)
 
 
+def _kurtosis(x: np.ndarray) -> float:
+    """Excess kurtosis as scipy.stats.kurtosis, without its overhead; NaN for a flat window."""
+    if len(x) < 4:
+        return np.nan
+    m = np.mean(x)
+    d2 = (x - m) ** 2
+    m2 = np.mean(d2)
+    if m2 <= (np.finfo(float).resolution * m) ** 2:
+        return np.nan
+    return float(np.mean(d2 ** 2) / m2 ** 2 - 3)
+
+
 def _windows_from(segment: Trace, ns: NoiseSettings):
     fs = segment.fs
     y = segment.logG
     a0 = int(round(ns.cut_initial_ms * 1e-3 * fs))
-    a1 = len(y) - int(round(ns.cut_final_ms * 1e-3 * fs))
+    a1 = max(0, len(y) - int(round(ns.cut_final_ms * 1e-3 * fs)))
     y = y[a0:a1]
     if len(y) < 16:
         return []
@@ -211,8 +222,7 @@ def _check(win: NoiseWindow, y: np.ndarray, ns: NoiseSettings):
 
 def analyse(segments: list[Trace], ns: NoiseSettings) -> NoiseResult:
     """Compute noise power for every window of every segment and apply selection."""
-    windows, psds, floor_psds = [], [], []
-    freqs = None
+    windows, psds, floor = [], [], []       # psds: (frequencies, PSD or None if not needed)
     for si, seg in enumerate(segments):
         if ns.source == "plateau windows":
             inside = (seg.logG >= ns.g_min) & (seg.logG <= ns.g_max)
@@ -222,44 +232,57 @@ def analyse(segments: list[Trace], ns: NoiseSettings) -> NoiseResult:
             g = 10.0 ** y
             f, p = _psd(g, seg.fs, ns)
             band = (f >= ns.f_lo) & (f <= ns.f_hi)
-            if np.count_nonzero(band) < 2:
-                raise ValueError("The integration band contains fewer than 2 frequency points. Widen it or use longer windows.")
-            NP = float(trapezoid(p[band], f[band]))      # on the window's own frequencies
-            if freqs is None:
-                freqs = f
-            elif len(f) != len(freqs) or not np.allclose(f, freqs):
-                # windows of different length (whole holds): common grid for the mean and floor PSD only
-                p = np.interp(freqs, f, p)
+            usable = np.count_nonzero(band) >= 2
+            NP = float(trapezoid(p[band], f[band])) if usable else np.nan   # on the window's own frequencies
             gm = float(np.mean(g))
-            with np.errstate(all="ignore"), warnings.catch_warnings():
-                warnings.simplefilter("ignore")   # flat windows: kurtosis undefined
-                k = float(stats.kurtosis(g)) if len(g) > 3 else np.nan
+            k = _kurtosis(g)
             n = min(ns.drift_points, len(y) // 4) or 1
             drift = float(abs(np.mean(y[:n]) - np.mean(y[-n:])))
             win = NoiseWindow(si, start, len(y), gm, NP, k, drift)
-            if np.log10(gm) < ns.floor_below:
-                floor_psds.append(p)
-            _check(win, y, ns)
+            if not usable:
+                win.accepted, win.reason = False, "too short for the frequency band"
+            else:
+                _check(win, y, ns)
+                if np.log10(gm) < ns.floor_below:
+                    floor.append(len(windows))
+            needed = win.accepted or (floor and floor[-1] == len(windows))
             windows.append(win)
-            psds.append(p if win.accepted else None)
+            psds.append((f, p if needed else None))
 
-    if freqs is None:
+    if not windows:
         return NoiseResult([], np.array([]), np.array([]), None, settings=ns.to_dict())
+    usable = [i for i, w in enumerate(windows) if np.isfinite(w.NP)]
+    if not usable:
+        raise ValueError("The integration band contains fewer than 2 frequency points. Widen it or use longer windows.")
 
-    floor = np.mean(floor_psds, axis=0) if floor_psds else None
-    if ns.subtract_floor and floor is not None:
-        band = (freqs >= ns.f_lo) & (freqs <= ns.f_hi)
-        floor_np = float(trapezoid(floor[band], freqs[band]))
+    if ns.subtract_floor and floor:
+        floor_np = float(np.mean([windows[i].NP for i in floor]))
         for w in windows:
-            w.NP = max(w.NP - floor_np, np.finfo(float).tiny)
+            w.NP = max(w.NP - floor_np, 0.0)
+            if w.accepted and w.NP == 0:
+                w.accepted, w.reason = False, "noise below the floor"
 
-    acc = [p for p in psds if p is not None]
-    psd_mean = np.mean(acc, axis=0) if acc else np.zeros_like(freqs)
+    # windows of different length (whole holds) have different frequencies. For the mean PSDs they are put
+    # on those of the window of median length, so the order of the holds doesn't matter.
+    freqs = psds[sorted(usable, key=lambda i: windows[i].length)[len(usable) // 2]][0]
+
+    def mean_psd(which):
+        on_grid = []
+        for i in which:
+            f, p = psds[i]
+            same = len(f) == len(freqs) and (np.array_equal(f, freqs) or np.allclose(f, freqs))
+            on_grid.append(p if same else np.interp(freqs, f, p))
+        return np.mean(on_grid, axis=0) if on_grid else None
+
+    psd_floor = mean_psd(floor)
+    psd_mean = mean_psd([i for i, w in enumerate(windows) if w.accepted])
+    if psd_mean is None:
+        psd_mean = np.zeros_like(freqs)
     alpha = np.nan
-    band = (freqs >= ns.f_lo) & (freqs <= ns.f_hi) & (psd_mean > 0)
+    band = (freqs >= ns.f_lo) & (freqs <= ns.f_hi) & (freqs > 0) & (psd_mean > 0)
     if np.count_nonzero(band) > 3:
         alpha = -np.polyfit(np.log10(freqs[band]), np.log10(psd_mean[band]), 1)[0]
-    return NoiseResult(windows, freqs, psd_mean, floor, float(alpha), ns.to_dict())
+    return NoiseResult(windows, freqs, psd_mean, psd_floor, float(alpha), ns.to_dict())
 
 
 # Scaling exponent n
@@ -294,7 +317,10 @@ def fit_bell(x: np.ndarray, y: np.ndarray, n: float, xb: int = 40, yb: int = 40)
     lb = [0, xe[0], ye[0], 1e-3, 1e-3, -0.99, 0]
     ub = [np.inf, xe[-1], ye[-1], 10 * (xe[-1] - xe[0]), 10 * (ye[-1] - ye[0]), 0.99, H.max()]
     try:
-        popt, _ = curve_fit(_gauss2d, (X, Y), H.ravel(), p0=p0, bounds=(lb, ub), maxfev=5000)
+        if np.count_nonzero(H) <= len(p0):
+            raise RuntimeError("fewer filled bins than parameters")
+        # a normal fit needs 10-60 steps; one that is still creeping after 2000 has no defined bell
+        popt, _ = curve_fit(_gauss2d, (X, Y), H.ravel(), p0=p0, bounds=(lb, ub), maxfev=2000)
         fit = BellFit(n, popt[1], popt[2], popt[3], popt[4], popt[5], popt[0])
     except (RuntimeError, ValueError):
         fit = BellFit(n, p0[1], p0[2], p0[3], p0[4], p0[5], p0[0], ok=False)
@@ -310,10 +336,39 @@ def theil_sen(x: np.ndarray, y: np.ndarray, max_points: int = 6000, seed: int = 
     if len(x) > max_points:
         idx = np.random.default_rng(seed).choice(len(x), max_points, replace=False)
         x, y = x[idx], y[idx]
-    slope, intercept, lo, hi = stats.theilslopes(y, x, alpha=0.95)
+    slope, intercept, lo, hi = _theilslopes(x, y)
     se = (hi - lo) / (2 * 1.959963984540054)
     return {"slope": float(slope), "intercept": float(intercept), "ci95": (float(lo), float(hi)),
             "se": float(se), "n_used": int(len(x))}
+
+
+def _theilslopes(x: np.ndarray, y: np.ndarray):
+    """scipy.stats.theilslopes(y, x, 0.95): same numbers, less memory, and no full sort of the slopes."""
+    order = np.argsort(x)
+    xs, ys = x[order], y[order]
+    n = len(x)
+    slopes = np.empty(n * (n - 1) // 2)
+    nt = 0
+    for k in range(1, n):
+        dx = xs[k:] - xs[:-k]
+        dy = ys[k:] - ys[:-k]
+        if dx.min() <= 0:                # equal x: no slope
+            dx, dy = dx[dx > 0], dy[dx > 0]
+        slopes[nt:nt + len(dx)] = dy / dx
+        nt += len(dx)
+    slopes = slopes[:nt]
+    if not nt:
+        return np.nan, np.nan, np.nan, np.nan
+    # Sen (1968), eq. 2.6: ranks of the confidence limits
+    ties = sum(float(np.sum(c * (c - 1) * (2 * c + 5)))
+               for c in (np.unique(v, return_counts=True)[1].astype(float) for v in (x, y)))
+    sigma = np.sqrt(max((n * (n - 1) * (2 * n + 5) - ties) / 18.0, 0.0))
+    z = 1.959963984540054
+    hi = min(int(np.round((nt + z * sigma) / 2.0)), nt - 1)
+    lo = max(int(np.round((nt - z * sigma) / 2.0)) - 1, 0)
+    slopes.partition(sorted({lo, (nt - 1) // 2, nt // 2, hi}))
+    slope = 0.5 * (slopes[(nt - 1) // 2] + slopes[nt // 2])
+    return slope, np.median(y) - slope * np.median(x), slopes[lo], slopes[hi]
 
 
 def scaling_exponent(G: np.ndarray, NP: np.ndarray, ns: NoiseSettings) -> dict:
@@ -323,6 +378,8 @@ def scaling_exponent(G: np.ndarray, NP: np.ndarray, ns: NoiseSettings) -> dict:
     ly = np.log10(NP[ok])
     if len(x) < 5:
         raise ValueError("At least 5 accepted noise windows are needed.")
+    if ns.n_step <= 0 or ns.n_max < ns.n_min:
+        raise ValueError("The n scan needs n max above n min and a step above 0.")
     grid = np.arange(ns.n_min, ns.n_max + 1e-9, ns.n_step)
 
     # OLS = zero of the Pearson correlation of (log G, log NP/G^n)
@@ -359,12 +416,15 @@ def scaling_exponent(G: np.ndarray, NP: np.ndarray, ns: NoiseSettings) -> dict:
             boots.append(np.cov(x[idx], ly[idx])[0, 1] / vx)
     ci_boot = tuple(np.percentile(boots, [2.5, 97.5])) if boots else (np.nan, np.nan)
 
+    used = ns.estimator
     if ns.estimator == "OLS":
         best = n_ols
     elif ns.estimator == "2D Gaussian" and np.isfinite(n_fit):
         best = n_fit
     else:
         best = ts["slope"]
+        if ns.estimator == "2D Gaussian":
+            used = "Theil-Sen, the 2D Gaussian fit has no zero in the n range"
     bell, H, xe, ye = fit_bell(x, ly - best * x, best, ns.x_bins, ns.y_bins)
     return {
         "n_grid": grid, "rho_pearson": rho_p, "tau_kendall": tau_k, "rho_fit": rho_fit,
@@ -372,7 +432,7 @@ def scaling_exponent(G: np.ndarray, NP: np.ndarray, ns: NoiseSettings) -> dict:
         "n_ols": n_ols, "n_ols_se": se_ols, "n_ols_ci95": ci_boot, "ols_intercept": float(lr.intercept),
         "n_tse": ts["slope"], "n_tse_se": ts["se"], "n_tse_ci95": ts["ci95"], "tse_intercept": ts["intercept"],
         "tse_points": ts["n_used"],
-        "n_fit": float(n_fit), "n_best": float(best), "estimator": ns.estimator,
+        "n_fit": float(n_fit), "n_best": float(best), "estimator": used,
         "bell": bell, "hist": H, "x_edges": xe, "y_edges": ye,
         "x": x, "log_np": ly, "n_points": int(len(x)),
         "interpretation": interpret(best),

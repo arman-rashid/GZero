@@ -1,6 +1,6 @@
 # GZero - User Manual
 
-Break-junction analysis software. Version 1.5, October 2026
+Break-junction analysis software. Version 1.6, December 2026
 
 ## 1. Introduction and installation
 
@@ -48,7 +48,7 @@ If you change the code and want a new exe: `py -m pip install pyinstaller`, then
 
 ### 1.4 The window
 
-Every tab has the settings and buttons on the left and the plots on the right. The toolbar above each plot lets you zoom, pan and save what's on screen. When you save results, each plot is also written as a separate figure in journal format (13.1). Most settings have a tooltip, so hover over them if something isn't clear. The status bar at the bottom says what the program is doing; longer calculations run in the background and the window doesn't freeze.
+Every tab has the settings and buttons on the left and the plots on the right. The toolbar above each plot lets you zoom, pan and save what's on screen. When you save results, each plot is also written as a separate figure in journal format (13.1). Most settings have a tooltip, so hover over them if something isn't clear. The status bar at the bottom says what the program is doing; longer calculations run in the background and the window doesn't freeze. If you start the same calculation again while it's running, only the newest one counts, and a result is dropped if the data changed in the meantime (the status bar says so).
 
 Settings are only kept while the program is open. File -> Save settings writes them to a file and File -> Load settings reads them back. You can also load the `*_config.json` from an old results folder, which is the easiest way to repeat an analysis with exactly the same settings.
 
@@ -94,6 +94,8 @@ All formats except TDMS end up as the same thing inside the program: a list of n
 
 TDMS files carry the sampling rate, channel gains, piezo scale and series resistor. Text files don't, so for those you type them into the column settings (4.2). Igor waves carry their x scaling: if a wave has x in seconds, the sampling rate comes from it.
 
+Text files can be UTF-8, UTF-16 or in the usual Windows encoding. Decimal commas are read too if the columns are separated by tabs, semicolons or spaces; with commas as separators they can't be told apart. A last line that was cut off in the middle of a number doesn't matter. An empty column keeps its number, so the columns after it are counted as you see them in the file.
+
 The program never recalculates what a file already gives. If there is a conductance column or channel, G is taken from it. If there is a voltage column or bias channel, it is used as the bias and the constant bias is ignored. Piezo, current and time columns are also used as they are. Only what's missing is calculated: G from the current and the bias, or the current from G and the bias.
 
 The current can come from a single-stage amplifier (one current, Ia) or a dual-stage amplifier (a low-gain stage Ia and a high-gain stage Ib recorded at the same time). The *current amplifier* setting says which one (3.3 for TDMS, 4.2 for the other files). With a single stage there is nothing to merge and all the Ib settings are greyed out.
@@ -103,7 +105,7 @@ The current can come from a single-stage amplifier (one current, Ia) or a dual-s
 1. Add files or Add folder. When you click a file, the panel shows its sampling rate, length, modules, channel gains, series resistor and whether diode calibration data is in it.
 2. Change the conversion settings if needed (3.3). Empty fields mean "take it from the file".
 3. Preview selected shows the first 2 minutes of the file: the raw current channels, log(G/G0) with the event marks (green = approach, red = retract, grey = hold) and the piezo. Selecting a file only reads its header, so this is quick for files of any size.
-4. Then either Convert all -> .cvr, which writes one `.cvr` per TDMS file (tick Also write .csv files if you also want a table with time, G, log G, piezo, bias and current), or Load all into analysis, which converts in memory and jumps to Data & Traces. The `.cvr` and `.csv` files are written 2 minutes at a time, so the file size doesn't matter. Each piece is converted with a few thousand samples of overlap on both sides, so the filters give exactly what a conversion of the whole file gives. Load all into analysis reads big files in pieces too (4.7).
+4. Then either Convert all -> .cvr, which writes one `.cvr` per TDMS file (tick Also write .csv files if you also want a table with time, G, log G, piezo, bias and current), or Load all into analysis, which converts in memory and jumps to Data & Traces. The `.cvr` and `.csv` files are written 2 minutes at a time, so the file size doesn't matter. If some of them already exist you're asked before they are overwritten, and files with the same name from different folders get `_2`, `_3` at the end. Each piece is converted with a few thousand samples of overlap on both sides, so the filters give exactly what a conversion of the whole file gives. Load all into analysis reads big files in pieces too (4.7).
 
 ### 3.3 Conversion settings
 
@@ -138,7 +140,9 @@ The current is calibrated and, for a dual-stage amplifier, the two gain channels
 G = \frac{I}{E - I R} \cdot \frac{1}{G_0}, \qquad G_0 = \frac{2e^2}{h} = 7.748 \times 10^{-5}\ \mathrm{S}
 ```
 
-If the file has a conductance channel and you choose it, none of this is done: G comes straight from the channel and only the piezo and bias are read. If the resistor takes the whole bias (E - I x R <= 0), or the low-gain amplifier saturates, the junction is in contact and beyond what can be measured, so the sample is set to the saturated G.
+If the file has a conductance channel and you choose it, none of this is done: G comes straight from the channel and only the piezo and bias are read. If the resistor takes the whole bias (E - I x R is zero or has the opposite sign of E), or the low-gain amplifier saturates, the junction is in contact and beyond what can be measured, so the sample is set to the saturated G. The sign of the bias makes no difference.
+
+Up to version 1.5 this check was only right for positive bias: with a negative bias every sample whose G was calculated from the current was set to the saturated G. Convert or load such data again with 1.6. Measurements at positive bias aren't affected.
 
 The `.cvr` file contains the back-calculated current, I\_bc = G x G0 x E, which is the current you'd get without the series resistor. When a `.cvr` is loaded, G is calculated back as I\_bc / bias / G0, so the bias in the column settings has to be right.
 
@@ -526,7 +530,7 @@ The checks below are done in this order, and every rejected window is counted un
 4. Drift (optional): throws out windows where the averaged log G at the start and at the end differ by more than the limit.
 5. Stationarity (optional, on in the Morris preset): Augmented Dickey-Fuller test on log10|G| with a constant term, maximum lag ceil(12 (N/100)^(1/4)) and the lag chosen by AIC. The window is kept if p <= *ADF significance* (0.05), i.e. if the unit-root hypothesis is rejected. The implementation was checked against statsmodels and gives the same statistic, lag and p-value.
 
-With *subtract instrument floor* on, the mean PSD of the windows below *floor = windows below log G* is integrated over the same band and subtracted from every NP.
+With *subtract instrument floor* on, the mean PSD of the windows below *floor = windows below log G* is integrated over the same band and subtracted from every NP. A window with no more noise than the floor has nothing left after that, so it's rejected as "noise below the floor". Windows too short to have two frequency points in the band are rejected as "too short for the frequency band".
 
 ### 9.4 How n is determined
 
@@ -611,7 +615,7 @@ The tab works on a whole recording (*segments* = `recording`, the file chosen ab
 1. log G is smoothed with a moving average over *smooth*.
 2. The baseline, the tunnelling current without a molecule, is a low percentile (*baseline percentile*) of log G in blocks of *baseline window*, interpolated in between. A percentile instead of a mean keeps the blinks from pulling the baseline up, and the blocks let it follow a slow drift of the gap. The percentile has to be lower than the fraction of time without a molecule; 20 % works as long as a molecule is in the gap less than 80 % of the time.
 3. A blink starts when log G rises more than *up threshold* above the baseline and ends when it falls below *down threshold*. Using two thresholds (hysteresis) means noise on top of a molecular level doesn't split it into several blinks. Gaps shorter than *min off* are closed, and blinks shorter than *min on* are dropped. Blinks cut off by the start or end of a segment are left out too, because their length isn't known.
-4. For every blink the program keeps its start, its length (the on time), its conductance (median log G while on), the baseline under it and the jump height. Blinks whose conductance is outside *blink log G from / to* (metal contacts, noise) are dropped.
+4. For every blink the program keeps its start, its length (the on time), its conductance (median log G while on), the baseline under it and the jump height. Blinks whose conductance is outside *blink log G from / to* (metal contacts, noise) are dropped, and the gap they sit in isn't counted as an off time.
 
 From all the blinks the tab takes the blink conductance (a Gaussian fit to the histogram of the blink levels, with the error of its centre) and the on-time and off-time lifetimes. For exponentially distributed times above a cut-off t_min the maximum-likelihood lifetime is
 
@@ -753,11 +757,11 @@ There are two file layouts. With *file layout* = `one junction per file`, each f
 
 When you click Analyse all, the current is first turned into a current density J = I / A, with A = pi d^2 / 4 from the contact diameter or the area you typed in. A junction whose |J| ever reaches the *short threshold* is a short: it counts against the yield (working junctions / all junctions) and is left out of everything else. The bias is cut into sweeps where it turns around, and each sweep is put on a common bias grid (*bias grid step*), without 0 V, where log|J| makes no sense.
 
-At every bias, the log10|J| values of all sweeps are histogrammed (*bins / decade*) and fitted with a Gaussian, and its centre <log|J|> and width sigma_log are what you report, as in Reus et al. The confidence interval uses the number of working junctions n_j as the degrees of freedom (formula below), which is where the junction-not-sweep rule comes in.
+At every bias, the log10|J| values of all sweeps are histogrammed (*bins / decade*) and fitted with a Gaussian, and its centre <log|J|> and width sigma_log are what you report, as in Reus et al. The confidence interval uses the number of working junctions n_j as the degrees of freedom (formula below), which is where the junction-not-sweep rule comes in. With a single working junction there is no interval. Samples with J = 0 have no logarithm and are left out.
 
 For the rectification, sweeps are grouped into cycles that cover both polarities, and log R = log|J(+V)| - log|J(-V)| is histogrammed and fitted at every |V|. Each cycle also gets its V_trans (10.3). If you like, the single-level model (10.2) is fitted to the Gaussian-mean J(V), with N free (the number of molecules per cm^2 that carry the current).
 
-Fit beta needs at least two analysed data sets with lengths. It fits log10 <|J|> at *report at bias* against the length d (formula below), weighting each point by the standard error of its mean, sigma_log / sqrt(n_j - 1). With more than two sets the error is scaled up by the scatter of the points if that's larger. beta comes out per unit of the length you typed; Simeone et al. (2013) report 0.92 per carbon for alkanethiolates.
+Fit beta needs at least two analysed data sets with different lengths. It fits log10 <|J|> at *report at bias* (or the nearest bias that every set reaches) against the length d (formula below), weighting each point by the standard error of its mean, sigma_log / sqrt(n_j - 1). With more than two sets the error is scaled up by the scatter of the points if that's larger. beta comes out per unit of the length you typed; Simeone et al. (2013) report 0.92 per carbon for alkanethiolates.
 
 The confidence interval and the length dependence are
 
@@ -873,7 +877,7 @@ Click Generate. The recording is added (or replaces what's loaded if Replace loa
 
 ## 13. Saving results and settings
 
-File -> Save results (Ctrl+S) writes everything that has been calculated into one folder, plus the figures and a complete list of the settings that were used. You choose where the folder goes and what it's called; by default it's the name of the first recording plus `_Analysis`. If the folder is already there you're asked whether to overwrite it; No makes a new folder with `_2`, `_3` and so on at the end. Every file name starts with the folder name, written `<name>` below.
+File -> Save results (Ctrl+S) writes everything that has been calculated into one folder, plus the figures and a complete list of the settings that were used. You choose where the folder goes and what it's called; by default it's the name of the first recording plus `_Analysis`. If the folder is already there you're asked whether to overwrite it; No makes a new folder with `_2`, `_3` and so on at the end. Every file name starts with the folder name, written `<name>` below. Each text file is finished before it replaces an older one, so an error halfway through can't destroy it.
 
 The text files are tab-separated with one header line, so Origin, Excel and Python read them directly. The figures go into a `figures` subfolder (13.1).
 
@@ -961,15 +965,15 @@ All of this can be changed under File -> Figure export settings (width, font, fo
 | `IV_SLM_fit`, `IV_Fowler_Nordheim`, `IV_transition_voltage_histogram`, `IV_SLM_parameters`, `IV_eps0_histogram` | Single-level model and TVS | I-V, after the model fit |
 | `modulation_piezo_spectrum`, `modulation_logG_spectrum`, `modulation_beta_vs_G`, `modulation_beta_histogram` | Piezo modulation | Piezo modulation |
 
-The plots on screen are drawn by the same code, so the exported figures look the same, just at journal size. If you want the whole screen view as one picture, use the save button in the plot toolbar.
+The plots on screen are drawn by the same code, so the exported figures look the same, just at journal size. If you want the whole screen view as one picture, use the save button in the plot toolbar. If one figure can't be written, for example because the old PDF is still open in a viewer, the others are still saved and the message says which one is missing.
 
 **Plotting in Origin instead.** If you finish figures in Origin, set "plot with" in File -> Figure export settings to `Origin` (or `matplotlib + Origin` for both). Save results then also puts every plot into Origin: the plotted data go into a workbook (heatmaps into a matrix book) and each plot is rebuilt as an Origin graph with the same page size, axis box, fonts, line widths, colours, axis ranges, legend and labels as the exported figure, so they look the same and stay editable. Histogram steps keep the original bin centres and counts next to the step outline, and heatmaps use the same colour map. Every tab gets its own folder in the Project Explorer, and the project is saved as `<name>.opju` in the results folder. With `Origin` alone no figure files are written. File -> Send plots to Origin does the same for the current plots without saving anything, which is handy for trying settings.
 
-This needs Windows, Origin 2021 or newer and the Python package originpro (`py -m pip install originpro`). If Origin is already open the graphs go into the open project, otherwise Origin is started; either way it stays open. Origin is controlled from the program, so leave it alone until the status bar says it's done (about 2 s per plot). If Origin has a dialog open, for example a licence reminder, close it first.
+This needs Windows, Origin 2021 or newer and the Python package originpro (`py -m pip install originpro`). If Origin is already open the graphs go into the open project, otherwise Origin is started; either way it stays open. A plot that can't be drawn is left out and named in a message at the end; the others are still made. Origin is controlled from the program, so leave it alone until the status bar says it's done (about 2 s per plot). If Origin has a dialog open, for example a licence reminder, close it first.
 
 ### 13.2 Settings and converted files
 
-File -> Save settings writes all settings to a JSON file and File -> Load settings reads them back; a `*_config.json` from a results folder works too, which is handy for repeating an analysis. The `.cvr` (and `.csv`) files from the Convert tab are written separately, see 3.2.
+File -> Save settings writes all settings to a JSON file and File -> Load settings reads them back; a `*_config.json` from a results folder works too, which is handy for repeating an analysis. A value in the file that doesn't fit its field is skipped and the field keeps what it had. Number fields always use a decimal point, whatever the language of Windows. The `.cvr` (and `.csv`) files from the Convert tab are written separately, see 3.2.
 
 ## 14. Troubleshooting
 
@@ -982,7 +986,7 @@ File -> Save settings writes all settings to a JSON file and File -> Load settin
 | Distances far too long or short (MCBJ) | Calibrate the *displacement ratio* with the tunnelling fit (6.3). |
 | "No hold segments were found" | No piezo stops in the recording, or no piezo signal at all. Use *segments* = `plateau windows`, or measure with holds. |
 | "Only N accepted windows" | Widen *accept log G*, make *peak sigma* or *n sigma* bigger, or switch drift, kurtosis and ADF off one at a time to see which one throws the windows out. |
-| "The integration band contains fewer than 2 frequency points" | The windows are too short for the band. Make *window* longer or raise *integrate from*. |
+| "The integration band contains fewer than 2 frequency points" | All the windows are too short for the band. Make *window* longer or raise *integrate from*. |
 | OLS and Theil-Sen give different n | There are outliers. Use Theil-Sen, look at the residual plot, maybe switch on the ADF test. |
 | "No piezo modulation was found" | There's no modulation in the file or it's too weak. Type in the *modulation frequency* if you know it. |
 | "No bias sweeps were found" | The bias is constant; I-V needs sweeps. |
@@ -1010,13 +1014,15 @@ File -> Save settings writes all settings to a JSON file and File -> Load settin
 | Change points: PELT gives many levels per trace | Raise *PELT penalty factor* or *noise at least*. |
 | Blinking: hundreds of very short blinks | The up threshold is in the noise. Raise it, or smooth more. |
 | Blinking: no blinks although the jumps are visible | The blink level is outside *blink log G from / to*, or the molecule is in the gap more than 80 % of the time (lower the baseline percentile). |
+| "Unexpected error" | A bug. The details are in `errors.log` in the folder the message gives; please send it to me with a short description of what you did. |
+| Conductance is 100 G0 everywhere at negative bias | Data converted with version 1.5 or older. Load or convert the raw file again (3.4). |
 | Error message about a file | The file is broken or isn't break-junction data. Open it in a text editor or a TDMS viewer and have a look. |
 
 You can load several files at once; they're analysed together, the trace numbers just continue and every trace remembers which file it came from. The program never changes your data files, it only reads them and writes results to the folder you pick.
 
 To repeat an old analysis, load the `*_config.json` from its results folder with File -> Load settings, load the same data and run the same tabs.
 
-To check that an installation works, open a command prompt in the program folder and run `GZero.exe --selftest report.txt` (or `py GZero.py --selftest report.txt`). It runs the simulation, trace detection, histogram fit, dwell time, clustering, noise analysis, junction yield, event detection, I-V detection, the single-level fit (also at 300 K on the energy grid with Levenberg-Marquardt) and TVS, the EGaIn statistics with beta on simulated junctions and a column-pair file, the thermopower fit, reading a large TDMS file in pieces, every file format (gzip text, Excel, MATLAB, NumPy, HDF5, LabVIEW), blink detection, change-point detection and the figure export without opening a window and writes the results to `report.txt`. If everything is fine the last line is `SELFTEST OK`.
+To check that an installation works, open a command prompt in the program folder and run `GZero.exe --selftest report.txt` (or `py GZero.py --selftest report.txt`). It runs the simulation, trace detection, histogram fit, dwell time, clustering, noise analysis, junction yield, event detection, I-V detection, the single-level fit (also at 300 K on the energy grid with Levenberg-Marquardt) and TVS, the EGaIn statistics with beta on simulated junctions and a column-pair file, the thermopower fit, reading a large TDMS file in pieces, every file format (gzip text, Excel, MATLAB, NumPy, HDF5, LabVIEW), blink detection, change-point detection and the figure export without opening a window and writes the results to `report.txt`. If everything is fine the last line is `SELFTEST OK`. The parts run side by side; `--jobs 1` runs them one after the other, and `--parts io,noise` runs only the ones you name.
 
 ## 15. References
 

@@ -36,6 +36,8 @@ class ClusterSettings:
 
 
 def features(traces: list[Trace], cs: ClusterSettings) -> np.ndarray:
+    if not cs.g_max > cs.g_min or (cs.feature != "1D histogram" and not cs.z_max > cs.z_min):
+        raise ValueError("The log G and distance ranges must go from low to high.")
     ge = np.linspace(cs.g_min, cs.g_max, cs.g_bins + 1)
     if cs.feature == "1D histogram":
         F = np.array([np.histogram(t.logG, ge)[0] for t in traces], float)
@@ -80,9 +82,14 @@ def _cluster(X: np.ndarray, cs: ClusterSettings, k: int) -> np.ndarray:
     return KMeans(k, n_init=10, random_state=cs.random_state).fit_predict(X)
 
 
+def _silhouette(X: np.ndarray, labels: np.ndarray) -> float:
+    """Silhouette score; NaN where it isn't defined (one cluster, or every trace its own cluster)."""
+    from sklearn.metrics import silhouette_score
+    return float(silhouette_score(X, labels)) if 1 < len(set(labels)) < len(X) else np.nan
+
+
 def run(traces: list[Trace], cs: ClusterSettings, scan_k: bool = False) -> ClusterResult:
     from sklearn.decomposition import PCA
-    from sklearn.metrics import silhouette_score
 
     if len(traces) < max(3, cs.n_clusters):
         raise ValueError(f"At least {max(3, cs.n_clusters)} traces are needed; {len(traces)} are available.")
@@ -94,15 +101,15 @@ def run(traces: list[Trace], cs: ClusterSettings, scan_k: bool = False) -> Clust
     X = scores if cs.pca_components else Fc
 
     labels = _cluster(X, cs, cs.n_clusters)
-    sil = silhouette_score(X, labels) if len(set(labels)) > 1 else np.nan
+    sil = _silhouette(X, labels)
 
     scan = {}
     if scan_k:
         lo, hi = cs.k_scan
         for k in range(max(2, lo), min(hi, len(traces) - 1) + 1):
-            lab = _cluster(X, cs, k)
-            if len(set(lab)) > 1:
-                scan[k] = float(silhouette_score(X, lab))
+            sk = sil if k == cs.n_clusters else _silhouette(X, _cluster(X, cs, k))
+            if np.isfinite(sk):
+                scan[k] = sk
 
     # relabel clusters 0..k-1 sorted by mean conductance (high -> low) or size
     uniq = np.unique(labels)
@@ -116,5 +123,5 @@ def run(traces: list[Trace], cs: ClusterSettings, scan_k: bool = False) -> Clust
     cent = np.array([F[labels == i].mean(axis=0) for i in range(len(order))])
 
     shape = (cs.z_bins, cs.g_bins) if cs.feature == "2D histogram" else (F.shape[1],)
-    return ClusterResult(labels, scores, pca.explained_variance_ratio_, len(order), float(sil),
+    return ClusterResult(labels, scores, pca.explained_variance_ratio_, len(order), sil,
                          scan, shape, cent)

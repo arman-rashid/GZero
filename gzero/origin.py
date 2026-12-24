@@ -267,7 +267,7 @@ def _bar_series(ax, bc) -> Series | None:
 def _ticks_step(ax, which):
     if getattr(ax, f"get_{which}scale")() != "linear":
         return None
-    t = getattr(ax, f"get_{which}ticks")()
+    t = np.asarray(getattr(ax, f"get_{which}ticks")(), float)       # a list for category axes
     lo, hi = sorted(getattr(ax, f"get_{which}lim")())
     t = t[(t >= lo - 1e-9 * abs(hi - lo)) & (t <= hi + 1e-9 * abs(hi - lo))]
     return float(np.median(np.diff(t))) if len(t) > 1 else None
@@ -275,8 +275,9 @@ def _ticks_step(ax, which):
 
 def _category_labels(ax, renderer):
     """Text tick labels set with set_xticks(pos, labels) -> [(pos, text, x_left, y_top)], else None."""
+    from matplotlib.category import StrCategoryFormatter              # bars over names
     from matplotlib.ticker import FixedFormatter, FuncFormatter     # set_xticks(labels=) uses either
-    if not isinstance(ax.xaxis.get_major_formatter(), (FixedFormatter, FuncFormatter)):
+    if not isinstance(ax.xaxis.get_major_formatter(), (FixedFormatter, FuncFormatter, StrCategoryFormatter)):
         return None
     inv = ax.transData.inverted()
     labs = []
@@ -653,6 +654,7 @@ def send(groups, fs: FigureSettings | None = None, project_path: str | None = No
     Origin if there is one (else starts it) and leaves it open and visible.
     With project_path the Origin project is saved there as well.
     progress(done, total, name) is called after every graph.
+    A panel that can't be drawn is left out; the error raised at the end names it.
     """
     reason = unavailable_reason()
     if reason:
@@ -661,7 +663,7 @@ def send(groups, fs: FigureSettings | None = None, project_path: str | None = No
 
     fs = fs or FigureSettings()
     total = sum(len(p) for _, _, p in groups)
-    names = []
+    names, failed, first = [], [], None
     op.attach()
     try:
         op.set_show(True)
@@ -671,7 +673,13 @@ def send(groups, fs: FigureSettings | None = None, project_path: str | None = No
             if folder:
                 op.lt_exec(f'pe_mkdir "{_safe(folder)}" chk:=1 cd:=1;')
             for p in panels:
-                g = w.panel(draw_panels([p], fs)[0], f"{prefix}_{p.name}")
+                try:
+                    data = draw_panels([p], fs)[0]
+                except Exception as exc:  # noqa: BLE001
+                    failed.append(f"{p.name}: {exc}")
+                    first = first or exc
+                    continue
+                g = w.panel(data, f"{prefix}_{p.name}")
                 names.append(g.lname)
                 if progress:
                     progress(len(names), total, g.lname)
@@ -679,12 +687,16 @@ def send(groups, fs: FigureSettings | None = None, project_path: str | None = No
         if project_path:
             # @SDO: save even if a dialog is open in Origin (else Origin asks first and the call never returns)
             op.lt_exec("__gz_sdo = @SDO; @SDO = 1;")
-            ok = op.save(project_path)
-            op.lt_exec("@SDO = __gz_sdo;")
+            try:
+                ok = op.save(project_path)
+            finally:
+                op.lt_exec("@SDO = __gz_sdo;")
             if not ok:
                 raise RuntimeError(f"Origin could not save the project to {project_path}")
     finally:
         op.detach()
+    if failed:
+        raise RuntimeError(f"{len(names)} graphs made, {len(failed)} failed: " + "; ".join(failed)) from first
     return names
 
 

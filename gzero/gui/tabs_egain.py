@@ -5,12 +5,13 @@ from __future__ import annotations
 import os
 
 import numpy as np
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFormLayout, QGroupBox, QInputDialog, QLabel, QTableWidget, QTableWidgetItem,
 )
 
 from .. import bj_io, egain as eg, export as ex, figures as figs, ivmodels as ivm, style
-from .base import AnalysisTab
+from .base import AnalysisTab, safe_name, unique_name
 from .widgets import PlotPanel, SettingsForm, button_row, error_box, make_button, scroll_panel
 
 EGAIN_LABELS = {"layout": "file layout", "v_column": "bias column", "current_column": "current column", "current_unit": "current unit",
@@ -74,22 +75,34 @@ class EGaInTab(AnalysisTab):
     def _add(self, name, junctions):
         if not junctions:
             return
-        self.datasets.append(eg.Dataset(name, junctions))
+        self.datasets.append(eg.Dataset(self._unique(name), junctions))
         self._refresh()
+
+    def _unique(self, name):
+        # results and file names go by the name of the data set
+        return unique_name(name, [d.name for d in self.datasets])
 
     def _load(self, paths, name):
         s = self.form_value("egain")
         if s is None or not paths:
             return
-        junctions, bad = [], []
-        for p in paths:
-            try:
-                junctions += eg.load_junctions(p, s)
-            except Exception as exc:  # noqa: BLE001
-                bad.append(f"{os.path.basename(p)}: {exc}")
-        if bad:
-            error_box(self, self.title, "Some files could not be read:\n" + "\n".join(bad[:20]))
-        self._add(name, junctions)
+
+        def job():
+            junctions, bad = [], []
+            for p in paths:
+                try:
+                    junctions += eg.load_junctions(p, s)
+                except Exception as exc:  # noqa: BLE001
+                    bad.append(f"{os.path.basename(p)}: {exc}")
+            return junctions, bad
+
+        def done(res):
+            junctions, bad = res
+            if bad:
+                error_box(self, self.title, "Some files could not be read:\n" + "\n".join(bad[:20]))
+            self._add(name, junctions)
+
+        self.background(job, on_done=done, busy=f"Loading {len(paths)} file(s) ...", key=None)
 
     def add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Junction files (one per junction)", self.main.last_dir,
@@ -115,7 +128,7 @@ class EGaInTab(AnalysisTab):
             return
         k = len(self.datasets)
         L = 10 + 2 * k
-        self.datasets.append(eg.Dataset(f"sim C{L}", eg.simulate(length=L, seed=k, area_cm2=s.area()), float(L)))
+        self.datasets.append(eg.Dataset(self._unique(f"sim C{L}"), eg.simulate(length=L, seed=k, area_cm2=s.area()), float(L)))
         self._refresh()
 
     def remove(self):
@@ -124,17 +137,23 @@ class EGaInTab(AnalysisTab):
             name = self.datasets[r].name
             del self.datasets[r]
             self.results.pop(name, None)
-        self._refresh()
+        if rows:
+            self.beta = None        # was fitted with the removed sets
+            self._refresh()
+            self._report()
+            self._draw()
 
-    def _refresh(self):
+    def _refresh(self, shown=None):
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.datasets))
         for i, d in enumerate(self.datasets):
             self.table.setItem(i, 0, QTableWidgetItem(d.name))
-            self.table.setItem(i, 1, QTableWidgetItem(str(len(d.junctions))))
+            n = QTableWidgetItem(str(len(d.junctions)))
+            n.setFlags(n.flags() & ~Qt.ItemIsEditable)
+            self.table.setItem(i, 1, n)
             self.table.setItem(i, 2, QTableWidgetItem("" if d.length is None else f"{d.length:g}"))
         self.table.blockSignals(False)
-        cur = self.show_combo.currentText()
+        cur = shown or self.show_combo.currentText()
         self.show_combo.blockSignals(True)
         self.show_combo.clear()
         self.show_combo.addItems([d.name for d in self.datasets])
@@ -146,11 +165,16 @@ class EGaInTab(AnalysisTab):
         if item.column() == 0 and item.row() < len(self.datasets):
             old = self.datasets[item.row()].name
             new = item.text().strip() or old
+            if new != old:
+                new = unique_name(new, [d.name for d in self.datasets if d.name != old])
             self.datasets[item.row()].name = new
             if old in self.results:
                 self.results[new] = self.results.pop(old)
                 self.results[new].name = new
-            self._refresh()
+            if self.beta:
+                self.beta["points"] = [(*p[:3], new if p[3] == old else p[3], *p[4:]) for p in self.beta["points"]]
+            self._refresh(new if self.show_combo.currentText() == old else None)
+            self._report()
             return
         if item.column() != 2 or item.row() >= len(self.datasets):
             return
@@ -158,10 +182,21 @@ class EGaInTab(AnalysisTab):
             v = float(item.text()) if item.text().strip() else None
         except ValueError:
             v = None
+        if v is not None and not np.isfinite(v):
+            v = None
+        self.table.blockSignals(True)
+        item.setText("" if v is None else f"{v:g}")     # shows what is used
+        self.table.blockSignals(False)
         d = self.datasets[item.row()]
+        if v == d.length:
+            return
         d.length = v
         if d.name in self.results:
             self.results[d.name].length = v
+        if self.beta:           # was fitted with the old length
+            self.beta = None
+            self._report()
+            self._draw()
 
     # analysis
     def run(self):
@@ -174,16 +209,21 @@ class EGaInTab(AnalysisTab):
         sets = list(self.datasets)
 
         def job():
-            out, errs = {}, []
+            out, errs = [], []
             for d in sets:
                 try:
-                    out[d.name] = eg.analyse(d, s)
+                    out.append((d, eg.analyse(d, s)))
                 except Exception as exc:  # noqa: BLE001
                     errs.append(f"{d.name}: {exc}")
             return out, errs
 
         def done(res):
-            self.results, errs = res
+            out, errs = res
+            self.results = {}
+            for d, r in out:
+                if any(d is x for x in self.datasets):      # not removed meanwhile
+                    r.name, r.length = d.name, d.length     # may have been edited meanwhile
+                    self.results[d.name] = r
             self.beta = None
             if errs:
                 error_box(self, self.title, "\n".join(errs))
@@ -197,9 +237,12 @@ class EGaInTab(AnalysisTab):
         if s is None:
             return
         res = [self.results[d.name] for d in self.datasets if d.name in self.results]
-        self.beta = eg.fit_beta(res, s.v_report)
+        try:
+            self.beta = eg.fit_beta(res, s.v_report)
+        except np.linalg.LinAlgError:       # all sets have the same length
+            self.beta = None
         if self.beta is None:
-            error_box(self, self.title, "Analyse at least two data sets with a length entered in the table.")
+            error_box(self, self.title, "Analyse at least two data sets with different lengths entered in the table.")
             return
         self._report()
         self._draw()
@@ -234,19 +277,19 @@ class EGaInTab(AnalysisTab):
     # export
     def figure_prefix(self, prefix):
         r = self.current()
-        return f"{prefix}_EGaIn_{_safe(r.name)}" if r is not None else prefix
+        return f"{prefix}_EGaIn_{safe_name(r.name)}" if r is not None else prefix
 
     def export_figures(self, folder, prefix):
         files = []
         for name, r in self.results.items():
             files += style.export_panels(figs.egain(r, self.beta, ivm.slm_current), os.path.join(folder, "figures"),
-                                         f"{prefix}_EGaIn_{_safe(name)}", self.main.figure_settings)
+                                         f"{prefix}_EGaIn_{safe_name(name)}", self.main.figure_settings)
         return files
 
     def export(self, folder, prefix):
         files = []
         for name, r in self.results.items():
-            tag = f"{prefix}_EGaIn_{_safe(name)}"
+            tag = f"{prefix}_EGaIn_{safe_name(name)}"
             f1 = os.path.join(folder, f"{tag}_logJ.txt")
             ex.save_columns(f1, ["V", "mean_logJ", "sigma_logJ", "CI_halfwidth", "sweeps"],
                             r.grid, r.mu, r.sigma, r.ci, r.counts)
@@ -273,7 +316,3 @@ class EGaInTab(AnalysisTab):
                 "data set\tlength\tmean_logJ\tsigma_logJ"] +
                 [f"{p[3]}\t{p[0]:g}\t{p[1]:.4f}\t{p[2]:.4f}" for p in b["points"]], f"{prefix}_EGaIn_beta.txt"))
         return files
-
-
-def _safe(name: str) -> str:
-    return "".join(c if c.isalnum() or c in "-_." else "_" for c in name)

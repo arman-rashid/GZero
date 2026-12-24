@@ -19,6 +19,7 @@ PALETTE = ["#0072B2", "#E69F00", "#009E73", "#D55E00", "#CC79A7", "#56B4E9", "#F
 
 
 PLOT_PROGRAMS = ["matplotlib", "Origin", "matplotlib + Origin"]
+IMAGE_FORMATS = ("pdf", "png", "tiff", "tif", "svg", "eps", "jpg", "jpeg")
 
 
 @dataclass
@@ -35,7 +36,8 @@ class FigureSettings:
 
     def format_list(self) -> list[str]:
         out = [f.strip().lower().lstrip(".") for f in str(self.formats).replace(";", ",").split(",")]
-        return [f for f in out if f in ("pdf", "png", "tiff", "tif", "svg", "eps", "jpg")] or ["pdf"]
+        out = [f for f in dict.fromkeys(out) if f in IMAGE_FORMATS]
+        return out or ["pdf"]
 
     def figure_files(self) -> bool:
         return self.plot_with != "Origin"
@@ -126,31 +128,100 @@ def nature_style(fs: FigureSettings):
         yield
 
 
+@contextmanager
+def _small_font_subsets():
+    """Leave the OpenType layout tables out of embedded fonts.
+
+    pdf / eps files don't use them (matplotlib places every glyph itself), and subsetting those of
+    Arial takes longer than drawing the figure.
+    """
+    from fontTools.subset import Options
+
+    default = getattr(Options, "_drop_tables_default", None)
+    if not isinstance(default, list):        # another fontTools version: just slower
+        yield
+        return
+    Options._drop_tables_default = default + ["GSUB", "GPOS", "GDEF"]
+    try:
+        yield
+    finally:
+        Options._drop_tables_default = default
+
+
+class _Pixels:
+    """File-like target of savefig(format="rgba") that keeps the finished image as an array."""
+
+    def write(self, buf):
+        import numpy as np
+        self.rgba = np.array(buf)
+
+    def seek(self, *args):                  # matplotlib takes objects with seek as open files
+        pass
+
+
+def _save_png(path, rgba, dpi):
+    from matplotlib.image import imsave
+    imsave(path, rgba, format="png", origin="upper", dpi=dpi)
+
+
 def export_panels(panels, folder: str, prefix: str, fs: FigureSettings | None = None) -> list[str]:
-    """Write every panel as its own Nature-format figure; returns the written paths."""
+    """Write every panel as its own Nature-format figure; returns the written paths.
+
+    If a panel or file fails (e.g. the old pdf is still open in a viewer), the others are
+    still written, and the error raised at the end names the ones that are missing.
+    """
+    from concurrent.futures import ThreadPoolExecutor
     from matplotlib.figure import Figure
 
     fs = fs or FigureSettings()
     os.makedirs(folder, exist_ok=True)
-    written = []
-    with nature_style(fs):
+    jobs, failed, first = [], [], None         # jobs = (path, future of the png compression or None)
+    size = dict(dpi=fs.dpi, bbox_inches="tight", pad_inches=0.02)
+    with nature_style(fs), _small_font_subsets(), ThreadPoolExecutor(2) as pool:
         for p in panels:
             w = fs.width_in()
             fig = Figure(figsize=(w, w * p.aspect), layout="constrained")
             fig.export = True            # panels skip on-screen titles
             ax = fig.add_subplot(111)
-            p.draw(fig, ax)
+            try:
+                p.draw(fig, ax)
+            except Exception as exc:  # noqa: BLE001
+                failed.append(f"{p.name}: {exc}")
+                first = first or exc
+                continue
             base = os.path.join(folder, f"{prefix}_{p.name}")
             for fmt in fs.format_list():
                 path = f"{base}.{fmt}"
-                fig.savefig(path, dpi=fs.dpi, bbox_inches="tight", pad_inches=0.02)
-                written.append(path)
+                try:
+                    if fmt == "png":           # compressed in a thread while the next one is drawn
+                        px = _Pixels()
+                        fig.savefig(px, format="rgba", **size)
+                        jobs.append((path, pool.submit(_save_png, path, px.rgba, fs.dpi)))
+                    else:
+                        fig.savefig(path, **size)
+                        jobs.append((path, None))
+                except Exception as exc:  # noqa: BLE001
+                    failed.append(f"{os.path.basename(path)}: {exc}")
+                    first = first or exc
+    written = []
+    for path, job in jobs:
+        exc = job.exception() if job is not None else None
+        if exc is None:
+            written.append(path)
+        else:
+            failed.append(f"{os.path.basename(path)}: {exc}")
+            first = first or exc
+    if failed:
+        raise RuntimeError(f"{len(written)} figure files written, {len(failed)} failed: "
+                           + "; ".join(failed)) from first
     return written
 
 
 def save_figure(fig, base_path: str, formats=("png",)) -> list[str]:
     """Save a whole (composite) figure as base_path.<fmt>."""
-    root, _ = os.path.splitext(base_path)
+    root, ext = os.path.splitext(base_path)
+    if ext.lower().lstrip(".") not in IMAGE_FORMATS:      # a dot in the name (sample_0.5V) is no extension
+        root = base_path
     out = []
     for fmt in formats:
         p = f"{root}.{fmt.lower().lstrip('.')}"

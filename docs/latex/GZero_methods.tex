@@ -2,12 +2,13 @@
 \PassOptionsToPackage{unicode}{hyperref}
 \PassOptionsToPackage{hyphens}{url}
 \PassOptionsToPackage{dvipsnames,svgnames,x11names}{xcolor}
-%
 \documentclass[
   11pt,
   a4paper,
 ]{article}
+\usepackage{xcolor}
 \usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
 \usepackage{iftex}
 \ifPDFTeX
   \usepackage[T1]{fontenc}
@@ -38,8 +39,8 @@
 }{% if KOMA class
   \KOMAoptions{parskip=half}}
 \makeatother
-\usepackage{xcolor}
 \usepackage{longtable,booktabs,array}
+\newcounter{none} % for unnumbered tables
 \usepackage{calc} % for calculating minipage widths
 % Correct order of tables after \paragraph or \subparagraph
 \usepackage{etoolbox}
@@ -52,7 +53,6 @@
 \setlength{\emergencystretch}{3em} % prevent overfull lines
 \providecommand{\tightlist}{%
   \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
-\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
 % Layout of the GZero documents (used by docs/build_manual.py through pandoc).
 \usepackage[a4paper,top=25mm,bottom=25mm,left=25mm,right=25mm,headheight=14pt]{geometry}
 % fonts: Times New Roman for text, TeX Gyre Termes Math to match it in formulas (needs XeLaTeX)
@@ -104,14 +104,11 @@
 \hypersetup{colorlinks=true,linkcolor=gzblue,urlcolor=gzblue,citecolor=gzblue,pdfauthor={arman-rashid}}
 \urlstyle{same}
 \sloppy
-\ifLuaTeX
-  \usepackage{selnolig}  % disable illegal ligatures
-\fi
-\IfFileExists{bookmark.sty}{\usepackage{bookmark}}{\usepackage{hyperref}}
+\usepackage{bookmark}
 \IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
 \urlstyle{same}
 \hypersetup{
-  pdftitle={GZero 1.3 to 1.5: new analysis methods},
+  pdftitle={GZero 1.3 to 1.6: new analysis methods},
   colorlinks=true,
   linkcolor={Maroon},
   filecolor={Maroon},
@@ -119,22 +116,22 @@
   urlcolor={Blue},
   pdfcreator={LaTeX via pandoc}}
 
-\title{GZero 1.3 to 1.5: new analysis methods}
+\title{GZero 1.3 to 1.6: new analysis methods}
 \usepackage{etoolbox}
 \makeatletter
 \providecommand{\subtitle}[1]{% add subtitle to \maketitle
   \apptocmd{\@title}{\par {\large #1 \par}}{}{}
 }
 \makeatother
-\subtitle{October 2026, arman-rashid}
+\subtitle{December 2026, arman-rashid}
 \author{}
 \date{}
 
 \begin{document}
 \maketitle
 
-This note describes what changed in GZero 1.3, 1.4 and 1.5, why, and how
-it was checked. Version 1.3 adds three things that most break-junction
+This note describes what changed in GZero 1.3 to 1.6, why, and how it
+was checked. Version 1.3 adds three things that most break-junction
 papers report and GZero couldn't do yet: the junction yield with
 per-trace plateau statistics, single-level model fits of I-V curves, and
 transition voltage spectroscopy. Version 1.4 brings in the analysis from
@@ -144,18 +141,20 @@ It also adds two tabs for other kinds of measurements, EGaIn ensemble
 junctions and thermopower, and lets GZero read TDMS files of several GB.
 Version 1.5 adds change-point detection in breaking traces, the analysis
 of fixed-gap blinking (I(t)) measurements, six more file formats, and
-fixes for the problems found in a full review of the code.
+fixes for the problems found in a full review of the code. Version 1.6
+adds no new methods: it fixes errors, some of which change results, and
+is faster.
 
-\hypertarget{whats-new}{%
-\section{What's new}\label{whats-new}}
+\section{What's new}\label{whats-new}
 
 Each addition answers a question the existing tabs couldn't.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 6\tabcolsep) * \real{0.1901}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 6\tabcolsep) * \real{0.1961}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 6\tabcolsep) * \real{0.3613}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 6\tabcolsep) * \real{0.2225}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.1901}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.1961}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.3613}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 6\tabcolsep) * \real{0.2225}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Addition
@@ -201,23 +200,24 @@ More file formats (1.5) & Data \& Traces, EGaIn, Thermopower & LabVIEW
 .lvm, Excel, MATLAB (also v7.3), NumPy, HDF5 and gzip-compressed text &
 \texttt{gzero/\allowbreak{}bj\_\allowbreak{}io.py} \\
 \end{longtable}
+}
 
 One existing function was also fixed on the way. The averaged I-V curve
 used to take the overlap of all sweeps, so the half sweeps at the start
 and end of a recording could shrink it to almost nothing. It now only
 averages sweeps that cover the typical bias range.
 
-\hypertarget{papers-reviewed}{%
-\section{Papers reviewed}\label{papers-reviewed}}
+\section{Papers reviewed}\label{papers-reviewed}
 
 The methods sections of the most cited break-junction papers were
 searched for analyses that are routinely reported but that GZero didn't
 have. Four papers shaped version 1.3:
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2116}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3979}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3605}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2116}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3979}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3605}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Paper
@@ -252,13 +252,13 @@ position $\varepsilon_0$ and the bias asymmetry in closed form &
 $\varepsilon_0$ and the asymmetry a from $V_t^{+}$ and $V_t^{-}$, so TVS
 and the fit can be compared curve by curve \\
 \end{longtable}
+}
 
 The 2D correlation, clustering and flicker-noise methods from earlier
 papers were already in GZero. Thermopower came later, in 1.4; shot noise
 is still out, because it needs hardware most setups don't have.
 
-\hypertarget{junction-statistics}{%
-\section{Junction statistics}\label{junction-statistics}}
+\section{Junction statistics}\label{junction-statistics}
 
 A trace counts as a molecular junction if it stays flat inside the
 molecular window for at least 0.1 nm, and the yield is the fraction of
@@ -293,8 +293,7 @@ peak +/- 3 $\sigma$. Then have a look at the flat-length histogram:
 tunnelling traces pile up near zero, molecular ones form a second hump,
 and the threshold belongs in the dip between them.
 
-\hypertarget{single-level-model}{%
-\section{Single-level model}\label{single-level-model}}
+\section{Single-level model}\label{single-level-model}
 
 The fit describes each I-V curve with one molecular level at energy
 $\varepsilon_0$ from the Fermi level, broadened by its coupling $\Gamma$
@@ -325,9 +324,8 @@ The model can't tell HOMO from LUMO transport, because both give the
 same I-V, so $\varepsilon_0$ is reported as a positive number. The
 thermopower tab is the way to settle the sign.
 
-\hypertarget{transition-voltage-spectroscopy}{%
 \section{Transition voltage
-spectroscopy}\label{transition-voltage-spectroscopy}}
+spectroscopy}\label{transition-voltage-spectroscopy}
 
 The transition voltage $V_t$ is where $V^{2}$/|I| peaks, which is the
 same as the minimum of the Fowler-Nordheim plot, ln(|I|/$V^{2}$) against
@@ -354,19 +352,19 @@ model (next section). Comparing the $\varepsilon_0$ from TVS with the
 one from the fit is a quick way to see whether a single level describes
 the curves at all.
 
-\hypertarget{validation-of-the-1.3-methods}{%
 \section{Validation of the 1.3
-methods}\label{validation-of-the-1.3-methods}}
+methods}\label{validation-of-the-1.3-methods}
 
 On data where the answer is known, every new method gets the true value
 back within its error. The SLM and TVS rows use model curves with 2 \%
 noise; the yield rows use GZero's own simulator, going through the
 normal trace detection.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2837}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2891}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3973}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2837}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2891}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3973}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Test
@@ -395,24 +393,25 @@ Junction yield, 200 traces & 70 \% & 68.5 +/- 3.3 \% \\
 Junction yield, 200 traces & 30 \% & 29.0 +/- 3.2 \% \\
 Plateau conductance & log G -3.5 & median -3.55 \\
 \end{longtable}
+}
 
 The small shift in the plateau conductance comes from the slope of the
 simulated plateaus (0.3 decades/nm), which pulls the median a little
 below where the plateau starts.
 
-\hypertarget{version-1.4-methods-from-rashid-et-al.-2025}{%
 \section{Version 1.4: methods from Rashid et
-al.~2025}\label{version-1.4-methods-from-rashid-et-al.-2025}}
+al.~2025}\label{version-1.4-methods-from-rashid-et-al.-2025}
 
 Every analysis in the SI of our paper,
 \href{https://doi.org/10.1021/jacs.4c13531}{Rashid et al., JACS 147, 830
 (2025)}, is now in GZero. Only the DFT and transport calculations are
 not.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1614}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4462}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3624}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1614}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4462}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3624}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 SI section
@@ -443,6 +442,7 @@ Events tab \\
 2.7 Dwell time & $\tau$ = A/w x 1000/f\_s ms from the peak area &
 Histograms tab, with every peak fit \\
 \end{longtable}
+}
 
 At finite temperature the Landauer integral is done either on the energy
 grid we used in the paper or with the exact closed form, which uses the
@@ -456,10 +456,11 @@ The two agree to $10^{-9}$. So the fits start from the closed form and
 the grid only polishes the result, which brings a grid fit down from 50
 s to under 1 s.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4309}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2745}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2645}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4309}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2745}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2645}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Test
@@ -480,12 +481,12 @@ Noise preset, 5 simulated sets, holds on the plateau & n = 1.5 & 1.53
 (Morris preset: 1.59) \\
 Dwell time, 70 \% molecular, 0.4 nm at 2 nm/s & 140 ms & 135-146 ms \\
 \end{longtable}
+}
 
 The SI doesn't give the temperature, so the preset assumes 300 K. Change
 it if you measured at another temperature.
 
-\hypertarget{events-tab}{%
-\section{Events tab}\label{events-tab}}
+\section{Events tab}\label{events-tab}
 
 The tab finds flickering and mechanical switching in G(t) the way SI 2.6
 describes, and sorts every trace into mechanical, flickering or quiet.
@@ -530,8 +531,7 @@ On synthetic steps, a 4 x $10^{-4}$ $G_0$ flicker at $10^{-3}$ $G_0$ is
 found as a flicker, a jump from $10^{-6}$ to 1.6 x $10^{-3}$ $G_0$ as
 mechanical, and a flat trace with 3 \% noise gives nothing.
 
-\hypertarget{egain-ensemble-tab}{%
-\section{EGaIn ensemble tab}\label{egain-ensemble-tab}}
+\section{EGaIn ensemble tab}\label{egain-ensemble-tab}
 
 Large-area junctions are analysed per junction, not per sweep: 20
 junctions with 20 sweeps each are 20 independent measurements, not 400.
@@ -559,10 +559,11 @@ al.~2013} report 0.92 per carbon):
 \mathrm{CI} = t_{1-\alpha/2,\; n_j - 1}\, \frac{\sigma_\mathrm{log}}{\sqrt{n_j - 1}}, \qquad \log_{10} |J| = \log_{10} J_0 - \frac{\beta\, d}{\ln 10}
 \]
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3812}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2984}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2904}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3812}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2984}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2904}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Check (simulated junctions)
@@ -581,13 +582,13 @@ Mean log\textbar J\textbar{} per bias & as simulated & inside its 95 \%
 CI \\
 $\beta$ error coverage, 20 repeats & 68 \% within 1 $\sigma$ & 65 \% \\
 \end{longtable}
+}
 
 The first version weighted $\beta$ by $\sigma_\mathrm{log}$ and claimed
 errors three times too small. Weighting by the standard error fixed
 that, which is what the coverage row shows.
 
-\hypertarget{thermopower-tab}{%
-\section{Thermopower tab}\label{thermopower-tab}}
+\section{Thermopower tab}\label{thermopower-tab}
 
 The tab takes the thermoelectric voltage and the temperature (or
 temperature difference) of every sample and follows
@@ -610,10 +611,11 @@ log G when there is a conductance column. The error of each peak comes
 from a bootstrap over the files, because the samples within one trace
 aren't independent.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3869}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2634}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3197}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3869}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2634}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3197}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Check (simulated junctions)
@@ -633,9 +635,9 @@ uV/K \\
 Error coverage, 30 repeats & 68 \% within 1 $\sigma$ & 80 \% (slightly
 conservative) \\
 \end{longtable}
+}
 
-\hypertarget{large-tdms-files}{%
-\section{Large TDMS files}\label{large-tdms-files}}
+\section{Large TDMS files}\label{large-tdms-files}
 
 Converting a 1 GB TDMS file in one go needs several GB of memory, since
 every step makes another array as long as the file. Files above 300 MB
@@ -648,9 +650,8 @@ reading the whole file, and the self-test checks that. A 1.29 GB file
 (90 minutes at 10 kHz) now loads in 2.8 s and needs 0.7 GB of memory at
 most, against 15.6 s and 4.4 GB before.
 
-\hypertarget{version-1.5-change-points-blinking-file-formats}{%
 \section{Version 1.5: change points, blinking, file
-formats}\label{version-1.5-change-points-blinking-file-formats}}
+formats}\label{version-1.5-change-points-blinking-file-formats}
 
 For 1.5 the recent literature on break-junction analysis was searched
 for methods that answer questions the existing tabs can't. Two stood
@@ -659,8 +660,7 @@ over its own plateau, and finds traces with more than one step. Blinking
 (the I(t) method) is a whole measurement mode in its own right, and
 GZero had no tab for it.
 
-\hypertarget{change-points}{%
-\subsection{Change points}\label{change-points}}
+\subsection{Change points}\label{change-points}
 
 The rupture of each trace follows
 \href{https://arxiv.org/abs/2401.12769}{Hamill et al.~2024}. Inside the
@@ -693,10 +693,11 @@ Dyer and Monti 2026}). A tunnelling ramp is cut into many short levels
 by such a fit, so only levels that are themselves flat and at least 0.05
 nm long count as plateau levels.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4004}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2622}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3074}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4004}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2622}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3074}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Check
@@ -718,9 +719,9 @@ PELT against an exhaustive search, 5 random series & same change points
 PELT, trace with plateaus at -2.9 and -3.9 (0.3 nm each) & two levels &
 -2.90 and -3.90, 0.30 and 0.32 nm \\
 \end{longtable}
+}
 
-\hypertarget{blinking}{%
-\subsection{Blinking}\label{blinking}}
+\subsection{Blinking}\label{blinking}
 
 With the gap held fixed, a molecule bridging it shows up as a jump of
 the current to the molecular level, and its leaving as a jump back
@@ -737,10 +738,11 @@ shortest time measured:
 \tau = \frac{N}{N - 1}\,\left(\bar{t} - t_\mathrm{min}\right), \qquad \delta\tau = \tau / \sqrt{N}
 \]
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3856}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2420}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3423}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3856}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2420}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3423}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Check (simulated 20 s recordings)
@@ -758,9 +760,9 @@ Blink conductance & log G -3.5 & -3.51 to -3.53 (+/- 0.01) \\
 tau\_on & 20 ms & 19.7-23.4 ms (+/- 1.5-2.0) \\
 tau\_off & 100 ms & 91-121 ms (+/- 7-10) \\
 \end{longtable}
+}
 
-\hypertarget{file-formats}{%
-\subsection{File formats}\label{file-formats}}
+\subsection{File formats}\label{file-formats}
 
 Every non-TDMS format is turned into the same list of named columns, so
 the column settings work unchanged. New in 1.5: LabVIEW \texttt{.lvm}
@@ -772,14 +774,14 @@ attribute), and gzip-compressed text. The self-test writes a model trace
 in each of these formats, reads it back and checks that the conductance
 agrees to $10^{-5}$ decades.
 
-\hypertarget{fixes}{%
-\subsection{Fixes}\label{fixes}}
+\subsection{Fixes}\label{fixes}
 
 A complete review of the code found these problems, all fixed in 1.5:
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4766}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4934}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.4766}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.4934}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Problem
@@ -816,19 +818,126 @@ detection \\
 The bell fit was repeated at every n of the scan (up to 200 fits) & Very
 slow with few windows; now at most 40 fits, interpolated \\
 \end{longtable}
+}
 
-\hypertarget{open-source-code-reviewed}{%
-\section{Open-source code reviewed}\label{open-source-code-reviewed}}
+\section{Version 1.6: fixes and
+speed}\label{version-1.6-fixes-and-speed}
+
+The whole code was reviewed again for 1.6. Every problem below was first
+reproduced with version 1.5 where that was possible, and most have a
+test in \texttt{tests/\allowbreak{}}. On normal data nothing changes:
+the self-test report of 1.6 is identical to that of 1.5.
+
+\subsection{Fixes that can change
+results}\label{fixes-that-can-change-results}
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.4629}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5071}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Problem
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Effect before 1.6
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+The check for a saturated series resistor, E - I x R \textless= 0, was
+only right for positive bias & At negative bias every G calculated from
+the current was set to the saturated G (100 $G_0$). Such data have to be
+converted again \\
+Noise with floor subtraction: windows with less noise than the floor
+stayed in the fit with NP close to 0 & n could be far off (18 +/- 35
+instead of 2 in a test); now they are rejected \\
+Mean PSD, floor PSD and $\alpha$ used the frequencies of the first hold
+& With holds of different length they depended on the order of the
+holds. NP of the single windows was right \\
+Holds shorter than the parts cut off at both ends were still analysed &
+Windows from the parts that should have been cut \\
+PELT pruned candidates too early when a minimum segment length was set &
+Not the best segmentation in 1 of 300 random series; now it agrees with
+an exhaustive search in all of them \\
+Blinking: a short last block could lie inside a blink and lift the
+baseline & Blinks near the end of a segment were missed \\
+Blinking: off times ran across blinks dropped for their conductance &
+tau\_off too long \\
+EGaIn: J = 0 entered the statistics as log J = -300 & Wrong
+\textless log\textbar J\textbar\textgreater{} next to 0 V; now those
+samples are left out \\
+EGaIn: data sets with different bias ranges were compared at different
+biases & Wrong $\beta$; now all sets are taken at the same bias \\
+EGaIn: a confidence interval was given for a single junction & It has no
+degrees of freedom; now there is none \\
+I-V: one missing current sample blanked the mean curve & No fit of the
+mean curve \\
+I-V: stretches of constant bias counted as sweeps & Too many curves,
+wrong counts per curve \\
+Piezo modulation: a piezo at rest was taken for a 10 Hz modulation &
+Random $\beta$ values \\
+A missing piezo value or a cut-off last line & No traces found \\
+A moving average carried one missing sample on to the end of the file &
+Conductance lost after the gap \\
+\end{longtable}
+}
+
+The bell fit of the noise scan now stops after 2000 function evaluations
+instead of 5000. Fits that need more are treated as failed and
+interpolated; this can only happen with very few windows or at single
+points of the scan.
+
+\subsection{Stability}\label{stability}
+
+Clustering could freeze the program for good if another analysis was
+running at the same time (a deadlock in the OpenBLAS library); numpy now
+runs with one thread in the GUI. Results of calculations that were
+started on old data are dropped. Files are written under a temporary
+name first, so an error can't destroy an older file. Damaged settings
+files, impossible folder names and text files with other encodings,
+decimal commas or a cut-off last line no longer stop the program.
+
+\subsection{Speed}\label{speed}
+
+The faster code was compared with version 1.5 on simulated data and
+gives the same numbers, exactly or to rounding.
+
+{\def\LTcaptype{none} % do not increment counter
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.7073}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.2627}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Step
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Speed-up
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+Change points (100 traces) & 3.8 x \\
+Theil-Sen fit (6000 windows) & 3.4 x \\
+Noise power (500 holds) & 3.0 x \\
+Blinking (60 s) & 2.7 x \\
+Finite-temperature fits on the energy grid (Rashid preset) & 1.8 x \\
+Figure export, pdf + 600 dpi png & 1.5 x \\
+\end{longtable}
+}
+
+\section{Open-source code reviewed}\label{open-source-code-reviewed}
 
 Two public codes cover the same ground, and both were read in full for
 their EGaIn and I-V methods.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 8\tabcolsep) * \real{0.2360}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 8\tabcolsep) * \real{0.1550}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 8\tabcolsep) * \real{0.1145}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 8\tabcolsep) * \real{0.2223}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 8\tabcolsep) * \real{0.2422}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.2360}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1550}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.1145}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.2223}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 8\tabcolsep) * \real{0.2422}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Code
@@ -857,16 +966,16 @@ rectification, $V_\mathrm{trans}$, dJ/dV, lag filter, SLM &
 Junction-based CI, rectification and $V_\mathrm{trans}$ per cycle.
 Methods only: GPL code can't go into Apache-licensed GZero \\
 \end{longtable}
+}
 
 Of the other Hong-group analyses in XMe, GZero already had correlation,
 spectral clustering and flicker noise, and thermopower is in now.
 Electrochemical gating needs a measurement type GZero doesn't read yet.
 
-\hypertarget{sources}{%
-\section{Sources}\label{sources}}
+\section{Sources}\label{sources}
 
 Code: \href{https://github.com/arman-rashid/GZero}{arman-rashid/GZero},
-release v1.5. The full method description is in the user manual
+release v1.6. The full method description is in the user manual
 (\texttt{docs/\allowbreak{}User\_\allowbreak{}Manual.pdf}), sections
 3.1, 4.7, 5.2, 6.4, 6.5, 9.5, 9.8, 9.9 and 10.1-10.6, references 26-43.
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import traceback
+from datetime import datetime
 
 if __name__ == "__main__" and not __package__:
     # Started as a plain script (e.g. PyCharm "Run" on this file): relative imports
@@ -14,13 +16,14 @@ if __name__ == "__main__" and not __package__:
     runpy.run_module("gzero", run_name="__main__")
     sys.exit()
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QEventLoop, QSettings, QStandardPaths, QThread
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox, QTabWidget,
 )
 
 from .. import export as ex
+from .base import from_dict
 from .project import Project
 from .tabs_data import ConvertTab, DataTab, SimulationTab
 from .tabs_egain import EGaInTab
@@ -28,10 +31,11 @@ from .tabs_thermo import ThermoTab
 from .tabs_noise import EventsTab, IVTab, ModulationTab, NoiseTab
 from .tabs_stats import ClusterTab, CorrelationTab, HistogramTab, JunctionTab, PlateauTab
 from .tabs_steps import BlinkingTab, ChangePointTab
-from .widgets import error_box
+from .widgets import busy_cursor, error_box, finish_workers
 
 APP_NAME = "GZero"
-APP_VERSION = "1.5"
+APP_VERSION = "1.6"
+BAD_CHARS = '<>:"/\\|?*'      # not allowed in Windows file names
 
 ABOUT = f"""<h3>{APP_NAME} {APP_VERSION}</h3>
 <p>Conversion and statistical analysis of single-molecule break-junction measurements
@@ -141,9 +145,9 @@ class MainWindow(QMainWindow):
         from .. import style
         try:
             d = json.loads(self.settings.value("figure_settings", "{}"))
-            return style.FigureSettings(**d)
         except (TypeError, ValueError):
-            return style.FigureSettings()
+            d = None
+        return from_dict(style.FigureSettings(), d if isinstance(d, dict) else {})
 
     def edit_figure_settings(self):
         from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout
@@ -188,10 +192,20 @@ class MainWindow(QMainWindow):
     def save_settings(self):
         path, _ = QFileDialog.getSaveFileName(self, "Save settings", os.path.join(self.last_dir, "bj_settings.json"),
                                               "JSON (*.json)")
-        if path:
-            with open(path, "w") as fh:
-                json.dump(ex._jsonable(self.all_settings()), fh, indent=2)
-            self.project.status.emit(f"Settings saved to {path}")
+        if not path:
+            return
+        d = self.all_settings()
+        try:
+            with ex.replacing(path) as tmp, open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(ex._jsonable(d), fh, indent=2)
+        except OSError as exc:
+            error_box(self, "Save settings", exc)
+            return
+        self.project.status.emit(f"Settings saved to {path}")
+        left_out = [title for title, tab in self._tabs.items() if len(d[title]) < len(tab.forms)]
+        if left_out:
+            error_box(self, "Save settings", "Not saved, because a value is missing or invalid there: "
+                      + ", ".join(left_out))
 
     def load_settings(self):
         path, _ = QFileDialog.getOpenFileName(self, "Load settings", self.last_dir,
@@ -199,22 +213,22 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            with open(path) as fh:
+            with open(path, encoding="utf-8-sig") as fh:
                 d = json.load(fh)
         except (OSError, ValueError) as exc:
             error_box(self, "Load settings", exc)
             return
         # accept both a pure settings file and a results *_config.json
-        d = d.get("settings", d)
+        if isinstance(d, dict):
+            d = d.get("settings", d)
+        if not isinstance(d, dict):
+            error_box(self, "Load settings", "This is not a GZero settings file.")
+            return
         for title, tab in self._tabs.items():
             if title in d:
                 tab.apply_settings(d[title])
         if isinstance(d.get("Figures"), dict):
-            from .. import style
-            try:
-                self.figure_settings = style.FigureSettings(**d["Figures"])
-            except TypeError:
-                pass
+            self.figure_settings = from_dict(self.figure_settings, d["Figures"])
         self.project.status.emit(f"Settings loaded from {path}")
 
     # results
@@ -230,6 +244,10 @@ class MainWindow(QMainWindow):
         if not ok or not name.strip():
             return
         name = name.strip()
+        if not name.strip(". ") or any(c in BAD_CHARS or ord(c) < 32 for c in name):
+            error_box(self, "Results folder", f"'{name}' can't be used as a folder name. "
+                                              f"These characters are not allowed: {' '.join(BAD_CHARS)}")
+            return
         overwrite = False
         if os.path.exists(os.path.join(base, name)):
             ans = QMessageBox.question(self, "Folder already exists",
@@ -242,19 +260,26 @@ class MainWindow(QMainWindow):
         fs = self.figure_settings
         if fs.origin_graphs() and not self._origin_ready():
             return
-        folder = ex.prepare_folder(base, name, overwrite)
+        try:
+            folder = ex.prepare_folder(base, name, overwrite)
+        except OSError as exc:
+            error_box(self, "Results folder", exc)
+            return
         files, errors, origin_groups = [], [], []
-        for title, tab in self._tabs.items():
-            if not tab.has_results():
-                continue
-            try:
-                files += tab.export(folder, name)
-                if fs.figure_files():
-                    files += tab.export_figures(folder, name)
-                if fs.origin_graphs():
-                    origin_groups.append((title, tab.figure_prefix(name), tab.export_panels()))
-            except Exception as exc:  # noqa: BLE001
-                errors.append(f"{title}: {exc}")
+        with busy_cursor():
+            for title, tab in self._tabs.items():
+                if not tab.has_results():
+                    continue
+                self.project.status.emit(f"Saving {title} ...")
+                self.status_label.repaint()
+                try:
+                    files += tab.export(folder, name)
+                    if fs.figure_files():
+                        files += tab.export_figures(folder, name)
+                    if fs.origin_graphs():
+                        origin_groups.append((title, tab.figure_prefix(name), tab.export_panels()))
+                except Exception as exc:  # noqa: BLE001
+                    errors.append(f"{title}: {exc}")
         if origin_groups:
             project = os.path.join(folder, f"{name}.opju")
             try:
@@ -269,7 +294,10 @@ class MainWindow(QMainWindow):
             "trace_summary": self.project.summary_text(),
             "settings": self.all_settings(),
         }
-        files.append(ex.save_config(folder, name, config))
+        try:
+            files.append(ex.save_config(folder, name, config))
+        except OSError as exc:
+            errors.append(f"Settings: {exc}")
         msg = f"Saved {len(files)} files to {folder}"
         self.project.status.emit(msg)
         if errors:
@@ -287,18 +315,14 @@ class MainWindow(QMainWindow):
 
     def _send_origin(self, groups, project_path=None):
         """Rebuild the panels in Origin (COM: must run in the GUI thread); busy cursor + progress in the status bar."""
-        from PySide6.QtCore import Qt
         from .. import origin
 
         def progress(done, total, graph):
             self.project.status.emit(f"Origin: {done}/{total} {graph}")
-            QApplication.processEvents()
+            QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)     # no clicks half way
 
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
+        with busy_cursor():
             return origin.send([g for g in groups if g[2]], self.figure_settings, project_path, progress)
-        finally:
-            QApplication.restoreOverrideCursor()
 
     def send_to_origin(self):
         """Current plots of every tab with results into Origin, without saving any files."""
@@ -323,7 +347,8 @@ class MainWindow(QMainWindow):
         self.project.status.emit(f"Sent {len(names)} plots to Origin")
 
     def _result_name(self) -> str:
-        return (self.project.recordings[0].name if self.project.recordings else "BJ") + "_Analysis"
+        name = self.project.recordings[0].name if self.project.recordings else "BJ"
+        return "".join("_" if c in BAD_CHARS else c for c in name) + "_Analysis"
 
     def open_manual(self):
         from PySide6.QtCore import QUrl
@@ -354,15 +379,44 @@ def manual_path() -> str | None:
     return None
 
 
+def error_log() -> str:
+    return os.path.join(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation), "errors.log")
+
+
+def _unexpected_error(cls, exc, tb):
+    """sys.excepthook: the exe has no console, so an error in a button or menu would pass unnoticed."""
+    if issubclass(cls, KeyboardInterrupt):
+        sys.__excepthook__(cls, exc, tb)
+        return
+    text = "".join(traceback.format_exception(cls, exc, tb))
+    path = error_log()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        big = os.path.exists(path) and os.path.getsize(path) > 1e6
+        with open(path, "w" if big else "a", encoding="utf-8") as fh:
+            fh.write(f"{datetime.now().isoformat(timespec='seconds')}  {APP_NAME} {APP_VERSION}\n{text}\n")
+    except OSError:
+        pass
+    if sys.stderr is not None:
+        sys.stderr.write(text)
+    app = QApplication.instance()
+    # one box at a time: an error while drawing would come back with every repaint
+    if app is not None and QThread.currentThread() == app.thread() and app.activeModalWidget() is None:
+        error_box(app.activeWindow(), "Unexpected error", f"{cls.__name__}: {exc}\n\nDetails: {path}")
+
+
 def main(argv=None):
     from .. import style
     app = QApplication.instance() or QApplication(sys.argv if argv is None else argv)
     app.setApplicationName(APP_NAME)
+    sys.excepthook = _unexpected_error
     style.light_palette(app)
     style.apply_style()
     w = MainWindow()
     w.show()
-    return app.exec()
+    code = app.exec()
+    finish_workers()
+    return code
 
 
 if __name__ == "__main__":

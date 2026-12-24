@@ -33,10 +33,13 @@ starts.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import asdict, dataclass, field
 
 import numpy as np
 from scipy.optimize import curve_fit
+
+from .analysis import bin_index
 
 
 @dataclass
@@ -130,11 +133,16 @@ def moving_average(y: np.ndarray, n: int) -> np.ndarray:
 def baseline(logG: np.ndarray, fs: float, s: BlinkSettings) -> np.ndarray:
     """Low percentile of log G in blocks of baseline_s, linearly interpolated."""
     n = len(logG)
+    if not n:
+        return np.zeros(0)
     b = int(max(10, s.baseline_s * fs))
     if b >= n:
         return np.full(n, np.percentile(logG, s.baseline_percentile))
     starts = np.arange(0, n, b)
-    vals = np.array([np.percentile(logG[a:a + b], s.baseline_percentile) for a in starts])
+    if n - starts[-1] < b / 2:      # a short rest goes with the block before it: a blink could fill it
+        starts = starts[:-1]
+    stops = np.r_[starts[1:], n]
+    vals = np.array([np.percentile(logG[a:e], s.baseline_percentile) for a, e in zip(starts, stops)])
     centres = np.minimum(starts + b / 2, n - 1)
     return np.interp(np.arange(n), centres, vals)
 
@@ -147,6 +155,12 @@ def _runs(mask: np.ndarray):
 
 def detect(logG: np.ndarray, fs: float, s: BlinkSettings, segment: int = 0):
     """Blinks in one segment: (blinks, smoothed log G, baseline, rejected count)."""
+    out, y, base, rejected = _detect(logG, fs, s, segment)
+    return out, y, base, len(rejected)
+
+
+def _detect(logG: np.ndarray, fs: float, s: BlinkSettings, segment: int):
+    """Like detect, with the start samples of the rejected blinks instead of their number."""
     y = moving_average(np.asarray(logG, float), max(1, int(round(s.smooth_ms * 1e-3 * fs))))
     base = baseline(y, fs, s)
     h = y - base
@@ -163,7 +177,7 @@ def detect(logG: np.ndarray, fs: float, s: BlinkSettings, segment: int = 0):
         else:
             merged.append((a, b))
     min_on = max(1, int(round(s.min_on_ms * 1e-3 * fs)))
-    out, rejected = [], 0
+    out, rejected = [], []
     for a, b in merged:
         if b - a < min_on:
             continue
@@ -171,7 +185,7 @@ def detect(logG: np.ndarray, fs: float, s: BlinkSettings, segment: int = 0):
             continue
         lev = float(np.median(y[a:b]))
         if not s.g_min <= lev <= s.g_max:
-            rejected += 1
+            rejected.append(int(a))
             continue
         bl = float(np.median(base[a:b]))
         out.append(Blink(segment, int(a), int(b), (b - a) / fs, lev, bl, lev - bl))
@@ -216,20 +230,24 @@ def aligned_histogram(segments, blinks, s: BlinkSettings, bins_per_decade: int =
     """2D histogram of log G against time from the blink start (counts per blink)."""
     if not blinks:
         return ()
-    fs = segments[0][1]
+    fs = segments[0][1]                 # time grid; segments with another rate are sampled on it
     nb = int(round(s.align_before_ms * 1e-3 * fs))
     na = int(round(s.align_after_ms * 1e-3 * fs))
-    t = (np.arange(-nb, na) / fs) * 1e3
+    k = np.arange(-nb, na)
+    if not len(k):
+        return ()
+    t = (k / fs) * 1e3
     lo, hi = s.g_min - 1.0, s.g_max + 0.5
     ge = np.linspace(lo, hi, int(round((hi - lo) * bins_per_decade)) + 1)
-    te = np.r_[t - 0.5e3 / fs, t[-1] + 0.5e3 / fs]
     H = np.zeros((len(t), len(ge) - 1))
+    rows = np.arange(len(t))
     for b in blinks:
-        y = segments[b.segment][0]
-        a, e = b.start - nb, b.start + na
-        idx = np.arange(a, e)
+        y, fs_b = segments[b.segment]
+        idx = b.start + (k if fs_b == fs else np.rint(k * (fs_b / fs)).astype(int))
         ok = (idx >= 0) & (idx < len(y))
-        H += np.histogram2d(t[ok], y[idx[ok]], [te, ge])[0]
+        g = bin_index(y[idx[ok]], ge)
+        into = (g >= 0) & (g < H.shape[1])
+        H[rows[ok][into], g[into]] += 1          # one sample per time bin
     H /= len(blinks)
     return t, 0.5 * (ge[1:] + ge[:-1]), H
 
@@ -239,12 +257,14 @@ def analyse(segments, s: BlinkSettings, names=None) -> BlinkResult:
     blinks, offs, rej, total = [], [], 0, 0.0
     smoothed = []
     for k, (lg, fs) in enumerate(segments):
-        b, y, _, r = detect(lg, fs, s, k)
+        b, y, _, r = _detect(lg, fs, s, k)
         smoothed.append((y, fs))
-        rej += r
+        rej += len(r)
         total += len(lg) / fs
         blinks += b
-        offs += [(b2.start - b1.stop) / fs for b1, b2 in zip(b[:-1], b[1:])]
+        # a gap with a rejected blink in it isn't one off time
+        offs += [(b2.start - b1.stop) / fs for b1, b2 in zip(b[:-1], b[1:])
+                 if bisect_left(r, b1.stop) == bisect_left(r, b2.start)]
     res = BlinkResult(blinks, np.array(offs), total, len(segments), rej, s, segment_names=list(names or []))
     if blinks:
         res.peak, res.hist = gauss_peak(res.levels, s.g_min, s.g_max, s.bins_per_decade)

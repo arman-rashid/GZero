@@ -22,10 +22,14 @@ class HistSettings:
     normalize: str = "per trace"   # "per trace" | "counts" | "density"
 
     def g_edges(self) -> np.ndarray:
+        if not self.g_max > self.g_min:
+            raise ValueError("log G max must be above log G min.")
         n = max(2, int(round((self.g_max - self.g_min) * self.bins_per_decade)))
         return np.linspace(self.g_min, self.g_max, n + 1)
 
     def z_edges(self) -> np.ndarray:
+        if not self.z_max > self.z_min or int(self.z_bins) < 1:
+            raise ValueError("Distance max must be above distance min, with at least 1 bin.")
         return np.linspace(self.z_min, self.z_max, int(self.z_bins) + 1)
 
     def to_dict(self) -> dict:
@@ -34,6 +38,13 @@ class HistSettings:
 
 def centers(edges: np.ndarray) -> np.ndarray:
     return 0.5 * (edges[1:] + edges[:-1])
+
+
+def bin_index(x: np.ndarray, edges: np.ndarray) -> np.ndarray:
+    """Bin of every value, with np.histogram's rules (last edge included); -1 or n_bins = outside."""
+    i = np.searchsorted(edges, x, side="right") - 1
+    i[x == edges[-1]] = len(edges) - 2
+    return i
 
 
 def _norm(counts: np.ndarray, n_traces: int, mode: str, width: float = 1.0) -> np.ndarray:
@@ -112,6 +123,8 @@ def fit_peaks(x: np.ndarray, y: np.ndarray, lo: float, hi: float, n_peaks: int =
 
     Returns (list[PeakFit], x_fit, y_fit, baseline).
     """
+    if n_peaks < 1:
+        raise ValueError("At least 1 Gaussian is needed.")
     sel = (x >= lo) & (x <= hi)
     xs, ys = x[sel], y[sel]
     if len(xs) < 3 * n_peaks + 2 or ys.max() <= 0:
@@ -121,8 +134,9 @@ def fit_peaks(x: np.ndarray, y: np.ndarray, lo: float, hi: float, n_peaks: int =
         pk, prop = find_peaks(ys, prominence=0)
         order = np.argsort(prop["prominences"])[::-1][:n_peaks] if len(pk) else []
         guesses = sorted(xs[pk[order]]) if len(order) else []
-        while len(guesses) < n_peaks:
-            guesses.append(lo + (hi - lo) * (len(guesses) + 1) / (n_peaks + 1))
+    guesses = [min(max(g, lo), hi) for g in guesses]      # a start outside the range can't be fitted
+    while len(guesses) < n_peaks:
+        guesses.append(lo + (hi - lo) * (len(guesses) + 1) / (n_peaks + 1))
     p0, lb, ub = [], [], []
     width = (hi - lo) / (4 * n_peaks)
     for g in guesses[:n_peaks]:
@@ -232,6 +246,14 @@ def correlation2d(traces: list[Trace], edges: np.ndarray) -> np.ndarray:
 
 # Tunnelling decay (distance calibration helper)
 
+def line_slope(x: np.ndarray, y: np.ndarray) -> float:
+    """Least-squares slope of y against x; NaN if x doesn't change."""
+    if len(x) < 2 or np.ptp(x) == 0:
+        return np.nan
+    dx = x - np.mean(x)
+    return float(dx @ (y - np.mean(y)) / (dx @ dx))
+
+
 def tunnelling_decay(traces: list[Trace], lo: float, hi: float) -> dict:
     """Fit log10 G = a - (beta/ln10) z in [lo, hi] for each trace.
 
@@ -245,8 +267,8 @@ def tunnelling_decay(traces: list[Trace], lo: float, hi: float) -> dict:
         sel = (t.logG >= lo) & (t.logG <= hi)
         if np.count_nonzero(sel) < 10:
             continue
-        slope = np.polyfit(t.z[sel], t.logG[sel], 1)[0]
-        if slope < 0:
+        slope = line_slope(t.z[sel], t.logG[sel])
+        if slope < 0:                    # NaN (no distance axis) is left out too
             betas.append(-slope * np.log(10.0))
     betas = np.asarray(betas)
     return {"beta_median": float(np.median(betas)) if len(betas) else np.nan,

@@ -73,8 +73,9 @@ def adfuller(x, maxlag: int | None = None, autolag: bool = True) -> ADFResult:
         Xc = np.column_stack([np.ones(n), Xf])   # constant first, as in statsmodels' search
         # one QR gives the residual sum of squares of every nested model:
         # SSR(first k columns) = |y|^2 - sum_{i<k} (Q^T y)_i^2
-        q, _ = np.linalg.qr(Xc)
-        z2 = (q.T @ yf) ** 2
+        # Q^T y is the last column of R when y is appended to the matrix, so Q isn't needed
+        r = np.linalg.qr(np.column_stack([Xc, yf]), mode="r")
+        z2 = r[:Xc.shape[1], -1] ** 2
         yy = float(yf @ yf)
         best = None
         for k in range(2, maxlag + 3):           # columns: const, level, + (k-2) lags

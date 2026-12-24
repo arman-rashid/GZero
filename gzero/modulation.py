@@ -51,7 +51,7 @@ def detect_frequency(piezo: np.ndarray, fs: float, f_min: float = 10.0,
     i = idx[np.argmax(a[idx])]
     lo, hi = max(idx[0], i - 60), min(len(a), i + 61)
     neighbours = np.r_[a[lo:max(lo, i - 3)], a[min(hi, i + 4):hi]]
-    if len(neighbours) == 0 or a[i] < min_peak_ratio * np.median(neighbours):
+    if len(neighbours) == 0 or a[i] == 0 or a[i] < min_peak_ratio * np.median(neighbours):
         return 0.0
     return float(f[i])
 
@@ -69,25 +69,30 @@ def lockin(rec: Recording, ms: ModulationSettings, start: int = 0, stop: int | N
                          "Enter the modulation frequency if you know it.")
     per = rec.fs / fm
     w = max(8, int(round(ms.periods_per_window * per)))
-    t = np.arange(len(z)) / rec.fs
-    c, s = np.cos(2 * np.pi * fm * t), np.sin(2 * np.pi * fm * t)
-    out = {"t": [], "logG": [], "amp_z": [], "amp_lnG": [], "beta": [], "phase": []}
-    for k in range(len(z) // w):
-        sl = slice(k * w, (k + 1) * w)
-        zz = z[sl] - np.polyval(np.polyfit(t[sl], z[sl], 1), t[sl])
-        gg = lnG[sl] - np.polyval(np.polyfit(t[sl], lnG[sl], 1), t[sl])
-        zc = 2 * np.mean(zz * c[sl]) + 2j * np.mean(zz * s[sl])
-        gc = 2 * np.mean(gg * c[sl]) + 2j * np.mean(gg * s[sl])
-        lg = np.mean(lnG[sl]) / np.log(10)
-        if not (ms.g_min <= lg <= ms.g_max) or abs(zc) == 0:
-            continue
-        ratio = gc / zc
-        out["t"].append((start + k * w + w / 2) / rec.fs)
-        out["logG"].append(lg)
-        out["amp_z"].append(abs(zc))
-        out["amp_lnG"].append(abs(gc))
-        out["beta"].append(-ratio.real)          # sign: G drops when z increases -> beta > 0
-        out["phase"].append(np.degrees(np.angle(ratio)))
-    res = {k: np.asarray(v) for k, v in out.items()}
+    k = len(z) // w                       # whole windows, one per row
+    n = k * w
+    t = np.arange(n) / rec.fs
+    c = np.cos(2 * np.pi * fm * t).reshape(k, w)
+    s = np.sin(2 * np.pi * fm * t).reshape(k, w)
+    x = np.arange(w) - (w - 1) / 2
+
+    def demodulate(y):
+        """Mean and complex amplitude at f_mod of every window, after taking out a straight line."""
+        y = y[:n].reshape(k, w)
+        m = y.mean(axis=1)
+        y = y - m[:, None] - np.outer(y @ x / (x @ x), x)
+        return m, 2 * np.mean(y * c, axis=1) + 2j * np.mean(y * s, axis=1)
+
+    _, zc = demodulate(z)
+    lg, gc = demodulate(lnG)
+    lg = lg / np.log(10)
+    # an amplitude at the rounding error of z means that the piezo stood still in that window
+    still = 1e-12 * np.nanmax(np.abs(z), initial=0.0)
+    keep = (lg >= ms.g_min) & (lg <= ms.g_max) & (np.abs(zc) > still)
+    lg, zc, gc = lg[keep], zc[keep], gc[keep]
+    ratio = gc / zc
+    res = {"t": (start + np.flatnonzero(keep) * w + w / 2) / rec.fs, "logG": lg, "amp_z": np.abs(zc),
+           "amp_lnG": np.abs(gc), "beta": -ratio.real,      # sign: G drops when z increases -> beta > 0
+           "phase": np.degrees(np.angle(ratio))}
     res["f_mod"] = fm
     return res

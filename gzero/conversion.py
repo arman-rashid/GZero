@@ -16,8 +16,6 @@ import re
 from dataclasses import dataclass, field, asdict
 
 import numpy as np
-from scipy.ndimage import median_filter, uniform_filter1d
-from scipy.signal import savgol_filter
 
 from . import G0
 from .bj_io import TdmsData
@@ -70,6 +68,43 @@ class FilterSettings:
     in_log: bool = False      # filter log10|x| then transform back (keeps sign)
 
 
+def _moving_average(y: np.ndarray, win: int) -> np.ndarray:
+    from scipy.ndimage import uniform_filter1d
+    ok = np.isfinite(y)
+    if ok.all():
+        return uniform_filter1d(y, win, mode="nearest")
+    # the running sum would carry one missing sample on to the end: average the others
+    n = uniform_filter1d(ok.astype(float), win, mode="nearest")
+    s = uniform_filter1d(np.where(ok, y, 0.0), win, mode="nearest")
+    return np.divide(s, n, out=np.full(len(y), np.nan), where=n > 0.5 / win)
+
+
+def _median(y: np.ndarray, win: int) -> np.ndarray:
+    if win < 25:
+        from scipy.ndimage import median_filter
+        return median_filter(y, size=win, mode="nearest")
+    # same result, but the time doesn't grow with the window
+    import pandas as pd
+    half = win // 2
+    return pd.Series(np.pad(y, half, mode="edge")).rolling(win, center=True).median().to_numpy()[half:len(y) + half]
+
+
+def savgol(y: np.ndarray, win: int, order: int, deriv: int = 0) -> np.ndarray:
+    """Savitzky-Golay filter; missing samples (NaN) leave a gap of one window. Newer scipy versions
+    stop with an error if one is near the ends."""
+    from scipy.signal import savgol_filter
+    bad = ~np.isfinite(y)
+    if not bad.any():
+        return savgol_filter(y, win, order, deriv=deriv, mode="interp")
+    out = savgol_filter(np.where(bad, 0.0, y), win, order, deriv=deriv, mode="interp")
+    half = win // 2
+    gap = np.convolve(bad, np.ones(win), mode="same") > 0.5
+    gap[:half] |= bad[:win].any()           # the ends come from one polynomial through the last window
+    gap[len(y) - half:] |= bad[-win:].any()
+    out[gap] = np.nan
+    return out
+
+
 def apply_filter(x: np.ndarray, fs: FilterSettings) -> np.ndarray:
     if fs is None or fs.kind == "none" or fs.side_points < 1:
         return x
@@ -85,12 +120,11 @@ def apply_filter(x: np.ndarray, fs: FilterSettings) -> np.ndarray:
     else:
         y = x
     if fs.kind == "savgol":
-        order = min(int(fs.poly_order), win - 1)
-        y = savgol_filter(y, win, order, mode="interp")
+        y = savgol(y, win, min(int(fs.poly_order), win - 1))
     elif fs.kind == "median":
-        y = median_filter(y, size=win, mode="nearest")
+        y = _median(y, win)
     elif fs.kind == "moving average":
-        y = uniform_filter1d(y, win, mode="nearest")
+        y = _moving_average(y, win)
     else:
         raise ValueError(f"unknown filter {fs.kind!r}")
     if fs.in_log:
@@ -190,18 +224,22 @@ def currents_to_conductance(ia, ib, E, R=0.0, amplifier="dual stage", combine="a
         frac_b = float(np.mean(use_b))
         uses_a = True
 
-    G = conductance(I)
-    # Where E - I*R <= 0 the limiting resistor carries the whole bias (closed
+    left = E - I * R        # bias across the junction
+    with np.errstate(divide="ignore", invalid="ignore"):
+        G = I / left / G0
+    # Where E - I*R is zero or has changed sign the limiting resistor carries the whole bias (closed
     # contact beyond what can be resolved): clamp to the ceiling.
     # A missing current (NaN) or zero bias (I/0) says nothing about the junction: those samples
     # go to the floor, not to the ceiling.
     unknown = np.isnan(G) | (np.asarray(E) == 0) | ~np.isfinite(I)
-    saturated = (np.isinf(G) | ((E - I * R <= 0) & (I * E > 0))) & ~unknown
+    saturated = (np.isinf(G) | ((left * E <= 0) & (I * E > 0))) & ~unknown
     if a_saturated is not None and uses_a:
         # low-gain stage saturated: the contact conducts more than it can measure
         saturated |= np.asarray(a_saturated, bool)
-    G = np.where(saturated, g_ceiling, np.where(unknown, 1e-12, np.abs(G)))
-    return np.clip(G, None, g_ceiling), I, frac_b
+    G = np.asarray(np.abs(G))
+    np.copyto(G, 1e-12, where=unknown)
+    np.copyto(G, g_ceiling, where=saturated)
+    return np.minimum(G, g_ceiling), I, frac_b
 
 
 def conductance_from_unit(x: np.ndarray, unit: str) -> np.ndarray:
@@ -406,7 +444,9 @@ def _precomputed_g_recording(td: TdmsData, cs: ConversionSettings, name_g: str =
         unit = str(td.channel_props[name_g].get("unit_string", "S")).strip()
         if unit not in CONDUCTANCE_UNITS + ["G0"]:
             unit = "S"
-    G = np.clip(conductance_from_unit(g, unit), None, cs.g_ceiling)
+    # G is NaN where the bias was zero (0/0); that goes to the floor, as in currents_to_conductance
+    G = np.nan_to_num(conductance_from_unit(g, unit), nan=1e-12, posinf=cs.g_ceiling)
+    G = np.minimum(G, cs.g_ceiling)
     G = apply_filter(G, cs.conductance_filter)
     E, bias_name = _tdms_bias(td, cs, len(G))
     if name_i is not None:
@@ -501,6 +541,8 @@ def _one_recording(table, cs: ColumnSettings, name: str, key: str | None) -> Rec
     t_col = _column(table, cs.time_column, key)
     if g_col is None and ia_col is None and ib_col is None:
         raise ValueError("Give a conductance column or a current column.")
+    if all(np.isnan(c).all() for c in (g_col, ia_col, ib_col) if c is not None):
+        raise ValueError("The conductance / current column holds no numbers.")
     # columns can differ in length (Igor waves): use the common part
     used = [c for c in (g_col, ia_col, ib_col, v_col, z_col, t_col) if c is not None]
     n = min(len(c) for c in used)
@@ -540,13 +582,21 @@ def _one_recording(table, cs: ColumnSettings, name: str, key: str | None) -> Rec
     piezo = None
     if z_col is not None:
         piezo = z_col * cs.piezo_scale
-        if np.ptp(piezo) == 0:
+        ok = np.isfinite(piezo)
+        if not ok.all() and ok.any():
+            # one missing value (e.g. a last line cut short) would spoil the smoothing of all samples
+            piezo = np.interp(np.arange(n), np.flatnonzero(ok), piezo[ok])
+        if not ok.any() or np.ptp(piezo) == 0:
             piezo = None
         else:
             given.append("piezo")
     fs = table.fs or cs.fs
     if t_col is not None:
-        dt = np.median(np.diff(t_col))
+        steps = np.diff(t_col)
+        steps = steps[np.isfinite(steps)]
+        dt = np.median(steps) if len(steps) else 0.0
+        if dt <= 0 and np.any(steps > 0):
+            dt = np.mean(steps[steps >= 0])     # times written with too few digits repeat
         if dt > 0:
             fs = 1.0 / dt
             given.append("time")
@@ -594,7 +644,10 @@ def load_recordings(path: str, column_settings: ColumnSettings | None = None,
         if streaming.should_stream(path, stream_settings):
             return [streaming.load_streamed(path, conversion_settings or ConversionSettings(), stream_settings)]
     if ext == ".tdms":
-        recs = [tdms_to_recording(bj_io.read_tdms(path), conversion_settings or ConversionSettings())]
+        with bj_io.TdmsReader(path) as r:       # only the channels that are needed are read
+            if r.n == 0:
+                raise ValueError(f"{base} contains no samples.")
+            recs = [tdms_to_recording(r.data(), conversion_settings or ConversionSettings())]
     else:
         recs = table_to_recordings(bj_io.read_table(path), column_settings or ColumnSettings(), name)
     for r in recs:

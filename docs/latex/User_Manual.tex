@@ -2,12 +2,13 @@
 \PassOptionsToPackage{unicode}{hyperref}
 \PassOptionsToPackage{hyphens}{url}
 \PassOptionsToPackage{dvipsnames,svgnames,x11names}{xcolor}
-%
 \documentclass[
   11pt,
   a4paper,
 ]{article}
+\usepackage{xcolor}
 \usepackage{amsmath,amssymb}
+\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
 \usepackage{iftex}
 \ifPDFTeX
   \usepackage[T1]{fontenc}
@@ -38,8 +39,8 @@
 }{% if KOMA class
   \KOMAoptions{parskip=half}}
 \makeatother
-\usepackage{xcolor}
 \usepackage{longtable,booktabs,array}
+\newcounter{none} % for unnumbered tables
 \usepackage{calc} % for calculating minipage widths
 % Correct order of tables after \paragraph or \subparagraph
 \usepackage{etoolbox}
@@ -52,7 +53,6 @@
 \setlength{\emergencystretch}{3em} % prevent overfull lines
 \providecommand{\tightlist}{%
   \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
-\setcounter{secnumdepth}{-\maxdimen} % remove section numbering
 % Layout of the GZero documents (used by docs/build_manual.py through pandoc).
 \usepackage[a4paper,top=25mm,bottom=25mm,left=25mm,right=25mm,headheight=14pt]{geometry}
 % fonts: Times New Roman for text, TeX Gyre Termes Math to match it in formulas (needs XeLaTeX)
@@ -104,10 +104,7 @@
 \hypersetup{colorlinks=true,linkcolor=gzblue,urlcolor=gzblue,citecolor=gzblue,pdfauthor={arman-rashid}}
 \urlstyle{same}
 \sloppy
-\ifLuaTeX
-  \usepackage{selnolig}  % disable illegal ligatures
-\fi
-\IfFileExists{bookmark.sty}{\usepackage{bookmark}}{\usepackage{hyperref}}
+\usepackage{bookmark}
 \IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
 \urlstyle{same}
 \hypersetup{
@@ -126,7 +123,7 @@
   \apptocmd{\@title}{\par {\large #1 \par}}{}{}
 }
 \makeatother
-\subtitle{Break-junction analysis software. Version 1.5, October 2026}
+\subtitle{Break-junction analysis software. Version 1.6, December 2026}
 \author{}
 \date{}
 
@@ -135,13 +132,11 @@
 
 \renewcommand*\contentsname{Contents}
 {
-\hypersetup{linkcolor=}
 \setcounter{tocdepth}{3}
 \tableofcontents
 }
-\hypertarget{introduction-and-installation}{%
 \section{1. Introduction and
-installation}\label{introduction-and-installation}}
+installation}\label{introduction-and-installation}
 
 I wrote GZero to analyse single-molecule break-junction data (MCBJ and
 STM-BJ) in one place, from the raw TDMS files of the setup to the
@@ -161,12 +156,12 @@ another one the thermopower (Seebeck coefficient) from thermovoltage
 measurements. Piezo modulation is covered too, and there is a simulator
 that makes fake data with known answers, which I use to check settings.
 
-\hypertarget{the-tabs}{%
-\subsection{1.1 The tabs}\label{the-tabs}}
+\subsection{1.1 The tabs}\label{the-tabs}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.2795}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.6905}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.2795}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.6905}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Tab
@@ -207,9 +202,9 @@ Thermopower & Thermovoltage histograms per temperature difference,
 Seebeck coefficient, S against conductance \\
 Simulation & Synthetic recordings \\
 \end{longtable}
+}
 
-\hypertarget{what-you-need}{%
-\subsection{1.2 What you need}\label{what-you-need}}
+\subsection{1.2 What you need}\label{what-you-need}
 
 Windows 10 or 11 (64 bit) for the exe. From Python it should also run on
 macOS and Linux, though it has mainly been tested on Windows. 8 GB of
@@ -219,8 +214,7 @@ and needs well under 1 GB of memory. Text files are still loaded
 completely, so very large text files need about 3-4 GB of RAM per GB of
 file. The window needs about 1400 x 900 pixels to be comfortable.
 
-\hypertarget{installing-and-starting}{%
-\subsection{1.3 Installing and starting}\label{installing-and-starting}}
+\subsection{1.3 Installing and starting}\label{installing-and-starting}
 
 The simplest way is the exe. Copy the whole \texttt{GZero} folder
 somewhere,
@@ -248,8 +242,7 @@ If you change the code and want a new exe:
 \texttt{py build\_\allowbreak{}exe.py} in the same folder. The new
 version ends up in \texttt{dist\textbackslash{}GZero\textbackslash{}}.
 
-\hypertarget{the-window}{%
-\subsection{1.4 The window}\label{the-window}}
+\subsection{1.4 The window}\label{the-window}
 
 Every tab has the settings and buttons on the left and the plots on the
 right. The toolbar above each plot lets you zoom, pan and save what's on
@@ -257,7 +250,9 @@ screen. When you save results, each plot is also written as a separate
 figure in journal format (13.1). Most settings have a tooltip, so hover
 over them if something isn't clear. The status bar at the bottom says
 what the program is doing; longer calculations run in the background and
-the window doesn't freeze.
+the window doesn't freeze. If you start the same calculation again while
+it's running, only the newest one counts, and a result is dropped if the
+data changed in the meantime (the status bar says so).
 
 Settings are only kept while the program is open. File -\textgreater{}
 Save settings writes them to a file and File -\textgreater{} Load
@@ -265,8 +260,7 @@ settings reads them back. You can also load the
 \texttt{*\_\allowbreak{}config.json} from an old results folder, which
 is the easiest way to repeat an analysis with exactly the same settings.
 
-\hypertarget{quick-start}{%
-\section{2. Quick start}\label{quick-start}}
+\section{2. Quick start}\label{quick-start}
 
 This is the short version of a normal analysis, from a raw file to a
 histogram and a noise exponent. The chapter numbers point to the
@@ -319,22 +313,21 @@ If you just want to try the program, go to Simulation and click
 Generate. You get a fake data set where you know the right answers, and
 you can see if the analysis finds them (12).
 
-\hypertarget{data-formats-and-the-convert-tab}{%
 \section{3. Data formats and the Convert
-tab}\label{data-formats-and-the-convert-tab}}
+tab}\label{data-formats-and-the-convert-tab}
 
 You only need the Convert tab for raw \texttt{.tdms} files. It turns
 them into conductance (G/$G_0$) and either writes \texttt{.cvr} files or
 loads the result straight into the analysis. All other file types are
 loaded in Data \& Traces (4).
 
-\hypertarget{file-types}{%
-\subsection{3.1 File types}\label{file-types}}
+\subsection{3.1 File types}\label{file-types}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2624}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.5187}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1889}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2624}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5187}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1889}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Format
@@ -393,6 +386,7 @@ the sampling rate & Data \& Traces \\
 \texttt{.txt.gz}, \texttt{.csv.gz}, \ldots{} & Any of the text formats
 compressed with gzip; read directly & Data \& Traces \\
 \end{longtable}
+}
 
 All formats except TDMS end up as the same thing inside the program: a
 list of named columns. So the column settings (4.2) work the same way
@@ -403,6 +397,13 @@ TDMS files carry the sampling rate, channel gains, piezo scale and
 series resistor. Text files don't, so for those you type them into the
 column settings (4.2). Igor waves carry their x scaling: if a wave has x
 in seconds, the sampling rate comes from it.
+
+Text files can be UTF-8, UTF-16 or in the usual Windows encoding.
+Decimal commas are read too if the columns are separated by tabs,
+semicolons or spaces; with commas as separators they can't be told
+apart. A last line that was cut off in the middle of a number doesn't
+matter. An empty column keeps its number, so the columns after it are
+counted as you see them in the file.
 
 The program never recalculates what a file already gives. If there is a
 conductance column or channel, G is taken from it. If there is a voltage
@@ -417,8 +418,7 @@ recorded at the same time). The \emph{current amplifier} setting says
 which one (3.3 for TDMS, 4.2 for the other files). With a single stage
 there is nothing to merge and all the Ib settings are greyed out.
 
-\hypertarget{using-the-tab}{%
-\subsection{3.2 Using the tab}\label{using-the-tab}}
+\subsection{3.2 Using the tab}\label{using-the-tab}
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -441,19 +441,22 @@ there is nothing to merge and all the Ib settings are greyed out.
   want a table with time, G, log G, piezo, bias and current), or Load
   all into analysis, which converts in memory and jumps to Data \&
   Traces. The \texttt{.cvr} and \texttt{.csv} files are written 2
-  minutes at a time, so the file size doesn't matter. Each piece is
-  converted with a few thousand samples of overlap on both sides, so the
-  filters give exactly what a conversion of the whole file gives. Load
-  all into analysis reads big files in pieces too (4.7).
+  minutes at a time, so the file size doesn't matter. If some of them
+  already exist you're asked before they are overwritten, and files with
+  the same name from different folders get \texttt{\_\allowbreak{}2},
+  \texttt{\_\allowbreak{}3} at the end. Each piece is converted with a
+  few thousand samples of overlap on both sides, so the filters give
+  exactly what a conversion of the whole file gives. Load all into
+  analysis reads big files in pieces too (4.7).
 \end{enumerate}
 
-\hypertarget{conversion-settings}{%
-\subsection{3.3 Conversion settings}\label{conversion-settings}}
+\subsection{3.3 Conversion settings}\label{conversion-settings}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2186}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.5456}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2058}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2186}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5456}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2058}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -518,10 +521,10 @@ bias / current / conductance filter & none, Savitzky-Golay, median or
 moving average. The window is 2 x side points + 1. Can work on log
 values & bias: moving average, 25 points \\
 \end{longtable}
+}
 
-\hypertarget{what-happens-in-the-conversion}{%
 \subsection{3.4 What happens in the
-conversion}\label{what-happens-in-the-conversion}}
+conversion}\label{what-happens-in-the-conversion}
 
 The current is calibrated and, for a dual-stage amplifier, the two gain
 channels are put together (Ib where it isn't saturated, Ia elsewhere).
@@ -535,9 +538,15 @@ G = \frac{I}{E - I R} \cdot \frac{1}{G_0}, \qquad G_0 = \frac{2e^2}{h} = 7.748 \
 
 If the file has a conductance channel and you choose it, none of this is
 done: G comes straight from the channel and only the piezo and bias are
-read. If the resistor takes the whole bias (E - I x R \textless= 0), or
-the low-gain amplifier saturates, the junction is in contact and beyond
-what can be measured, so the sample is set to the saturated G.
+read. If the resistor takes the whole bias (E - I x R is zero or has the
+opposite sign of E), or the low-gain amplifier saturates, the junction
+is in contact and beyond what can be measured, so the sample is set to
+the saturated G. The sign of the bias makes no difference.
+
+Up to version 1.5 this check was only right for positive bias: with a
+negative bias every sample whose G was calculated from the current was
+set to the saturated G. Convert or load such data again with 1.6.
+Measurements at positive bias aren't affected.
 
 The \texttt{.cvr} file contains the back-calculated current, I\_bc = G x
 $G_0$ x E, which is the current you'd get without the series resistor.
@@ -553,15 +562,13 @@ threshold; outside that, the low or high polynomial gives log10
 with a minus sign. I haven't checked this against a measurement with
 module 2 yet, so test it with a known resistor before trusting it.
 
-\hypertarget{data-traces-tab}{%
-\section{4. Data \& Traces tab}\label{data-traces-tab}}
+\section{4. Data \& Traces tab}\label{data-traces-tab}
 
 Here the recordings are loaded and cut into single breaking traces
 (making traces too, if you want them). All the other tabs only see the
 traces that are accepted here.
 
-\hypertarget{loading}{%
-\subsection{4.1 Loading}\label{loading}}
+\subsection{4.1 Loading}\label{loading}
 
 Load files takes one or several files, Load folder takes every file of a
 readable type (3.1) in a folder. Everything you load is analysed
@@ -574,18 +581,18 @@ tooltip of a loaded recording says which quantities came from the file
 and which were calculated. The list shows how long each recording is and
 whether it has a piezo signal; click one to see it in the overview plot.
 
-\hypertarget{column-settings-every-format-except-tdms}{%
 \subsection{4.2 Column settings (every format except
-TDMS)}\label{column-settings-every-format-except-tdms}}
+TDMS)}\label{column-settings-every-format-except-tdms}
 
 A column is given by its number (0 is the first) or by its name: the
 header of a text file or the wave name in an Igor file. Empty means the
 file doesn't have it.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2752}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.5262}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1685}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2752}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5262}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1685}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -630,13 +637,15 @@ empty \\
 sampling rate (Hz) & Used when neither a time column nor the Igor x
 scaling gives it & 10000 \\
 \end{longtable}
+}
 
 What is calculated depends on what you give:
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2984}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2984}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3733}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2984}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2984}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3733}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Columns given
@@ -655,6 +664,7 @@ Ia (single stage) & I / (V - I R) / $G_0$ & Ia \\
 Ia and Ib (dual stage) & from the merged current & Ib where not
 saturated, Ia elsewhere \\
 \end{longtable}
+}
 
 V is the voltage column if there is one, otherwise the constant bias.
 
@@ -669,9 +679,8 @@ different length (Igor waves) are cut to the shortest one.
 Header lines are skipped, and tab, comma, semicolon or space as
 separator all work.
 
-\hypertarget{how-the-traces-are-found}{%
 \subsection{4.3 How the traces are
-found}\label{how-the-traces-are-found}}
+found}\label{how-the-traces-are-found}
 
 With a piezo signal (\texttt{segmentation = piezo}) the piezo is
 smoothed and its speed calculated. Each point is then either moving
@@ -697,17 +706,17 @@ are found where log G goes above the high limit, and each gap between
 two contacts is split at its lowest point into a breaking and a making
 trace.
 
-\hypertarget{cutting-limits-and-checks}{%
 \subsection{4.4 Cutting limits and
-checks}\label{cutting-limits-and-checks}}
+checks}\label{cutting-limits-and-checks}
 
 All limits are log10(G/$G_0$). Making traces are turned around and cut
 the same way, so every trace goes from contact to tunnelling.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2465}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.5275}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1959}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2465}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5275}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1959}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -735,18 +744,19 @@ max floor noise & Optional, throws out traces whose last points are
 noisier than this & off \\
 use traces & \texttt{break}, \texttt{make} or \texttt{both} & break \\
 \end{longtable}
+}
 
 I usually put the low limits about half a decade above the noise floor.
 You can see the floor in the overview plot as the flat band at the
 bottom.
 
-\hypertarget{distance-axis}{%
-\subsection{4.5 Distance axis}\label{distance-axis}}
+\subsection{4.5 Distance axis}\label{distance-axis}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2618}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.5450}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1633}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2618}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5450}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1633}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -770,15 +780,15 @@ zero set & Distance zero is where the trace first drops below this log G
 piezo smoothing & Smoothing window for direction detection and the
 distance axis & 10 ms \\
 \end{longtable}
+}
 
 The piezo has to be smoothed because in my files its noise (about 0.003
 nm per sample) is as big as the step between samples. For an MCBJ the
 displacement ratio can be calibrated with the tunnelling fit in the
 Plateau length tab (6.3).
 
-\hypertarget{overview-and-trace-browser}{%
 \subsection{4.6 Overview and trace
-browser}\label{overview-and-trace-browser}}
+browser}\label{overview-and-trace-browser}
 
 The overview plot shows log G against time for the selected recording,
 with the piezo on the right axis. Breaking traces are shaded red, making
@@ -788,9 +798,10 @@ Below it, the trace browser shows one trace against distance with its
 own histogram next to it. The line above the plot gives the trace
 number, type, file, length and whether it's accepted (and if not, why).
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.3920}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5780}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.3920}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5780}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Key / button
@@ -809,11 +820,11 @@ Auto & Go back to the automatic decision \\
 Accepted only & Only browse accepted traces \\
 Overlay & Plot N random accepted traces on top of each other \\
 \end{longtable}
+}
 
 Manual marks are kept until you detect the traces again.
 
-\hypertarget{large-tdms-files}{%
-\subsection{4.7 Large TDMS files}\label{large-tdms-files}}
+\subsection{4.7 Large TDMS files}\label{large-tdms-files}
 
 A 1 GB TDMS file holds tens of millions of samples per channel, and
 converting it in one go needs several GB of memory, because every step
@@ -843,10 +854,11 @@ signals, so for a file read in pieces they read only the part between
 \emph{from} and \emph{to} (in s) in their Recording box, or the whole
 file if you leave these empty.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2867}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.5317}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1517}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2867}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5317}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1517}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -867,6 +879,7 @@ margin (s) & Read before and after every piece; must be longer than one
 trace (pull, hold and pull) & 60 \\
 overview points & Points of the overview plot & 400000 \\
 \end{longtable}
+}
 
 Reading in pieces doesn't change the result. On a simulated recording it
 gave exactly the same traces and holds as loading the whole file (the
@@ -882,21 +895,20 @@ the end of a piece. If that happens, the summary under Detect / cut
 traces tells you how many traces were affected. If you hold the junction
 for minutes, make the margin longer.
 
-\hypertarget{histograms-tab}{%
-\section{5. Histograms tab}\label{histograms-tab}}
+\section{5. Histograms tab}\label{histograms-tab}
 
 The 1D histogram of log(G/$G_0$) over all accepted traces is where the
 molecular conductance shows up as a peak. The 2D histogram (log G
 against distance) shows how far junctions get stretched at each
 conductance. Both are redrawn automatically whenever the traces change.
 
-\hypertarget{settings}{%
-\subsection{5.1 Settings}\label{settings}}
+\subsection{5.1 Settings}\label{settings}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2572}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.5336}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1791}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2572}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5336}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1791}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -925,9 +937,9 @@ overlay clusters in 1D & If there are clusters and \emph{all} is
 selected, each cluster's histogram is drawn too, scaled by its share of
 the traces & on \\
 \end{longtable}
+}
 
-\hypertarget{fitting-the-peak}{%
-\subsection{5.2 Fitting the peak}\label{fitting-the-peak}}
+\subsection{5.2 Fitting the peak}\label{fitting-the-peak}
 
 Set \emph{fit from} and \emph{fit to} around the peak (keep away from
 the $G_0$ peak and the noise floor), choose the number of Gaussians and
@@ -966,9 +978,8 @@ If a peak has a shoulder or a long tail, two Gaussians usually describe
 it better than forcing one. And when you compare samples, compare the
 per-trace histograms, not raw counts.
 
-\hypertarget{plateau-length-junction-statistics-and-change-points}{%
 \section{6. Plateau length, junction statistics and change
-points}\label{plateau-length-junction-statistics-and-change-points}}
+points}\label{plateau-length-junction-statistics-and-change-points}
 
 This chapter covers three tabs: Plateau length (6.1-6.3), Junction
 statistics (6.4) and Change points (6.5).
@@ -979,13 +990,13 @@ molecule it tells you whether junctions break when the molecule is fully
 stretched. The tab measures it in up to three conductance windows and
 also fits the tunnelling decay, which I use to calibrate the distance.
 
-\hypertarget{settings-1}{%
-\subsection{6.1 Settings}\label{settings-1}}
+\subsection{6.1 Settings}\label{settings-1}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2965}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4727}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2007}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2965}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4727}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2007}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -1013,6 +1024,7 @@ tunnelling fit from / to & log G range for the tunnelling fit (6.3) & -5
 expected $\beta$ (1/nm) & Decay constant you expect, for the calibration
 in 6.3 & 20 \\
 \end{longtable}
+}
 
 With \texttt{span}, the length runs from the first point below the upper
 limit to the last point above the lower limit, so short jumps out of the
@@ -1020,8 +1032,7 @@ window don't make the plateau shorter. That's the usual stretching
 length. \texttt{count} multiplies the number of points inside the window
 by the distance step, so jumps out of the window are not counted.
 
-\hypertarget{results}{%
-\subsection{6.2 Results}\label{results}}
+\subsection{6.2 Results}\label{results}
 
 There's one length histogram per window, and the table gives the number
 of traces, mean, median, standard deviation, skewness, kurtosis,
@@ -1031,9 +1042,8 @@ Keep in mind that the real junction is longer than the measured length
 by the snap-back after the gold contact breaks, roughly 0.5 nm for gold.
 Add that before comparing with the molecule.
 
-\hypertarget{tunnelling-decay-and-distance-calibration}{%
 \subsection{6.3 Tunnelling decay and distance
-calibration}\label{tunnelling-decay-and-distance-calibration}}
+calibration}\label{tunnelling-decay-and-distance-calibration}
 
 For every trace log G is fitted linearly against distance in the
 tunnelling range, which gives $\beta$ in G \textasciitilde{}
@@ -1046,8 +1056,7 @@ per \textasciitilde0.1 nm), in solvents it's lower; put your value in
 \emph{displacement ratio} (4.5) by, measured $\beta$ / expected $\beta$.
 Change the ratio and detect the traces again.
 
-\hypertarget{junction-statistics-tab}{%
-\subsection{6.4 Junction statistics tab}\label{junction-statistics-tab}}
+\subsection{6.4 Junction statistics tab}\label{junction-statistics-tab}
 
 The 1D histogram tells you where the molecular peak is, but not how many
 traces it came from. A peak made by 90 \% of the traces and one made by
@@ -1078,10 +1087,11 @@ flat points inside the window), a plateau conductance (the median log G
 of those points), and a yes or no: does the flat length reach \emph{min
 plateau}?
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3164}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4588}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1948}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3164}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4588}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1948}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -1105,6 +1115,7 @@ traces per block & Consecutive traces grouped for the plots against
 trace number & 100 \\
 conductance bins & Bins of the plateau conductance histogram & 60 \\
 \end{longtable}
+}
 
 Use peak from histogram fit sets the window to the fitted peak centre
 +/- 3 $\sigma$, so fit the peak in the Histograms tab first. Then click
@@ -1117,9 +1128,10 @@ also gives the conductance drift in decades per 1000 traces (a straight
 line through the block medians) and how far the block yields spread. The
 plots are:
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.2847}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.6853}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.2847}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.6853}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Plot
@@ -1145,6 +1157,7 @@ Length vs conductance & One point per junction. A tilt shows that
 longer-stretched junctions sit at another conductance, e.g.~two binding
 geometries \\
 \end{longtable}
+}
 
 To choose the settings, start with the flat length histogram.
 Tunnelling-only traces pile up near zero and the molecular traces form a
@@ -1159,8 +1172,7 @@ Data \& Traces (4.4) aren't counted at all, so looser or stricter
 cutting limits change the yield. Always give it together with the
 cutting limits.
 
-\hypertarget{change-points-tab}{%
-\subsection{6.5 Change points tab}\label{change-points-tab}}
+\subsection{6.5 Change points tab}\label{change-points-tab}
 
 The histogram and the junction statistics look at where a trace spends
 its time. Change-point detection asks a different question: where
@@ -1223,10 +1235,11 @@ by such a fit, so only levels that are flat themselves (slope below
 count as plateau levels. The idea of looking at a variable number of
 change points per trace comes from Vaidya, Dyer and Monti (ref. 41).
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3363}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4656}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1681}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3363}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4656}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1681}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -1254,15 +1267,17 @@ PELT: min level length (nm) & Shorter levels don't count as plateaus &
 0.05 \\
 bins / decade & Histogram resolution & 40 \\
 \end{longtable}
+}
 
 Click Find change points. The text gives the fraction of traces that
 rupture from a plateau, the median and mean plateau conductance with its
 standard error and spread, the median length to rupture, and how many
 plateau levels the traces have (0, 1, 2, \ldots). The plots are:
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.2540}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.7160}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.2540}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.7160}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Plot
@@ -1286,6 +1301,7 @@ length \\
 Step heights & Height of the steps between neighbouring plateau levels
 of a trace; a peak here means a well-defined second state \\
 \end{longtable}
+}
 
 The Chow test assumes one rupture. For a trace with two plateaus it
 finds the first big drop, and the plateau conductance is the median of
@@ -1312,8 +1328,7 @@ plateau),
 and
 \texttt{\textless{}name\textgreater{}\_\allowbreak{}changepoints\_\allowbreak{}summary.txt}.
 
-\hypertarget{correlation-tab}{%
-\section{7. Correlation tab}\label{correlation-tab}}
+\section{7. Correlation tab}\label{correlation-tab}
 
 The correlation map shows which conductance values tend to turn up in
 the same trace. That way you can see things the 1D histogram averages
@@ -1328,10 +1343,11 @@ pair of bins over all traces (Makk et al.~2012):
 C(G_i, G_j) = \frac{\langle \delta N_r(G_i)\, \delta N_r(G_j) \rangle_r}{\sqrt{\langle \delta N_r(G_i)^2 \rangle_r \langle \delta N_r(G_j)^2 \rangle_r}}, \qquad \delta N_r = N_r - \langle N_r \rangle_r
 \]
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2436}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.5484}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1779}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2436}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5484}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1779}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -1351,6 +1367,7 @@ enough counts in each bin & 20 \\
 colour limit & Colour scale goes from minus to plus this & 0.3 \\
 colormap & Diverging scale, red positive and blue negative & RdBu\_r \\
 \end{longtable}
+}
 
 Click Calculate. The diagonal is always 1, and the second plot is the
 mean per-trace histogram so you know where the peaks are.
@@ -1364,16 +1381,14 @@ bins have no variance and stay blank.
 You need a few hundred traces. With fewer the map is mostly statistical
 noise (of the order of 1/sqrt(number of traces)).
 
-\hypertarget{clustering-tab}{%
-\section{8. Clustering tab}\label{clustering-tab}}
+\section{8. Clustering tab}\label{clustering-tab}
 
 Clustering sorts the traces into groups of similar shape without needing
 a reference trace, for example molecular traces vs.~pure tunnelling, or
 two binding geometries. Once the traces are clustered, the other tabs
 can work on one cluster at a time.
 
-\hypertarget{what-it-does}{%
-\subsection{8.1 What it does}\label{what-it-does}}
+\subsection{8.1 What it does}\label{what-it-does}
 
 Each accepted trace is first turned into a vector of fixed length. By
 default that's a small 2D histogram (distance x log G), flattened and
@@ -1383,13 +1398,13 @@ These vectors are centred and reduced with PCA, the clustering runs on
 the first components, and finally the clusters are numbered either by
 median conductance (highest first) or by size.
 
-\hypertarget{settings-2}{%
-\subsection{8.2 Settings}\label{settings-2}}
+\subsection{8.2 Settings}\label{settings-2}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2750}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4976}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1974}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2750}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4976}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1974}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -1420,14 +1435,15 @@ order clusters by & \texttt{conductance} or \texttt{size} &
 conductance \\
 k range for scan & Which k the silhouette scan tries & 2, 8 \\
 \end{longtable}
+}
 
-\hypertarget{which-algorithm}{%
-\subsection{8.3 Which algorithm}\label{which-algorithm}}
+\subsection{8.3 Which algorithm}\label{which-algorithm}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2436}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4040}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3223}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2436}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4040}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3223}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Algorithm
@@ -1448,9 +1464,9 @@ agglomerative & Hierarchical structure & Ward linkage \\
 spectral & Long or curved groups & Gets slow above \textasciitilde5000
 traces \\
 \end{longtable}
+}
 
-\hypertarget{running-it}{%
-\subsection{8.4 Running it}\label{running-it}}
+\subsection{8.4 Running it}\label{running-it}
 
 Run clustering uses the k you set; Run + scan k also computes the
 silhouette score for each k in the scan range. The plots are the scree
@@ -1470,9 +1486,8 @@ Histograms, Plateau length or Correlation. When you save results, the
 histograms of every cluster are written automatically. Detecting the
 traces again removes the clusters.
 
-\hypertarget{flicker-noise-events-and-blinking}{%
 \section{9. Flicker noise, events and
-blinking}\label{flicker-noise-events-and-blinking}}
+blinking}\label{flicker-noise-events-and-blinking}
 
 This chapter is about conductance against time: the flicker noise
 (9.1-9.7), the Events tab for flickering and mechanical switching (9.8),
@@ -1492,8 +1507,7 @@ al.~(2015) and the Theil-Sen method with a stationarity test from Morris
 et al.~(2025). They run on the same data and you always get both
 results.
 
-\hypertarget{what-data-you-need}{%
-\subsection{9.1 What data you need}\label{what-data-you-need}}
+\subsection{9.1 What data you need}\label{what-data-you-need}
 
 The noise is measured on G(t) traces taken while the junction is held
 still. Typically you pull until you're on the molecular plateau, stop
@@ -1509,8 +1523,7 @@ Morris et al.~found that n stops depending on the sampling rate above
 about 5 kHz for their 90 ms traces. Shorter holds probably need faster
 sampling.
 
-\hypertarget{noise-power}{%
-\subsection{9.2 Noise power}\label{noise-power}}
+\subsection{9.2 Noise power}\label{noise-power}
 
 Each analysis window is either a whole hold (after trimming) or a
 fixed-length piece of one. The first and last few milliseconds are cut
@@ -1530,8 +1543,7 @@ NP = \int_{f_1}^{f_2} S_G(f)\, df \qquad [G_0^2], \qquad f_1 = 100\ \mathrm{Hz},
 above it amplifier noise. Whatever you choose, keep it the same for all
 molecules you want to compare.
 
-\hypertarget{which-windows-are-kept}{%
-\subsection{9.3 Which windows are kept}\label{which-windows-are-kept}}
+\subsection{9.3 Which windows are kept}\label{which-windows-are-kept}
 
 The checks below are done in this order, and every rejected window is
 counted under its reason in the result text.
@@ -1569,18 +1581,21 @@ counted under its reason in the result text.
 
 With \emph{subtract instrument floor} on, the mean PSD of the windows
 below \emph{floor = windows below log G} is integrated over the same
-band and subtracted from every NP.
+band and subtracted from every NP. A window with no more noise than the
+floor has nothing left after that, so it's rejected as ``noise below the
+floor''. Windows too short to have two frequency points in the band are
+rejected as ``too short for the frequency band''.
 
-\hypertarget{how-n-is-determined}{%
-\subsection{9.4 How n is determined}\label{how-n-is-determined}}
+\subsection{9.4 How n is determined}\label{how-n-is-determined}
 
 All three estimators are always calculated. \emph{estimator for n} only
 decides which one is used for the bell plot and the interpretation text.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1568}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4997}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3136}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1568}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4997}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3136}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Estimator
@@ -1605,17 +1620,18 @@ tends to give n too high \\
 log(NP/$G^{n}$) vs log G has zero correlation & The graphical method of
 Adak et al.~2015 \\
 \end{longtable}
+}
 
 The OLS error is also checked with a bootstrap (\emph{bootstrap
 samples}). If there are more than 6000 windows, Theil-Sen uses a random
 6000 of them, otherwise it gets slow.
 
-\hypertarget{presets}{%
-\subsection{9.5 Presets}\label{presets}}
+\subsection{9.5 Presets}\label{presets}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.2494}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.7206}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.2494}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.7206}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Preset
@@ -1638,16 +1654,17 @@ of the peak; DFT squared (periodogram) integrated 100-1000 Hz; no ADF,
 drift or kurtosis cut; n where the Pearson r of log(NP/$G^{n}$) and log
 G is smallest, scanned 0.3-2.3 in steps of 0.01 (the OLS estimator) \\
 \end{longtable}
+}
 
 The presets don't touch your conductance range. After the Morris preset,
 press Peak from histogram fit so the peak window is set.
 
-\hypertarget{plots}{%
-\subsection{9.6 Plots}\label{plots}}
+\subsection{9.6 Plots}\label{plots}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.2465}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.7235}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.2465}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.7235}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Where
@@ -1670,9 +1687,9 @@ correlation against n; each estimator is where its curve crosses zero \\
 Bottom right & Residuals of the OLS and Theil-Sen fits; long tails mean
 outliers \\
 \end{longtable}
+}
 
-\hypertarget{what-to-report}{%
-\subsection{9.7 What to report}\label{what-to-report}}
+\subsection{9.7 What to report}\label{what-to-report}
 
 n with its error, which estimator, how many traces were accepted, the
 frequency band, the trimming, the n $\sigma$ window and whether the ADF
@@ -1692,9 +1709,8 @@ same data. The text also reports the \emph{minimum \textbar Pearson
 r\textbar{} on the scan grid}, which is how we read n off the scan in
 the paper. It agrees with the OLS n to within the grid step.
 
-\hypertarget{events-tab-flickering-and-mechanical-switching}{%
 \subsection{9.8 Events tab: flickering and mechanical
-switching}\label{events-tab-flickering-and-mechanical-switching}}
+switching}\label{events-tab-flickering-and-mechanical-switching}
 
 When a junction switches between two states during a trace, you see it
 as steps in G(t). These are either short back-and-forth steps
@@ -1717,10 +1733,11 @@ get dropped.
 Each trace ends up as \emph{mechanical} (at least one mechanical event),
 \emph{flickering} (only flickers) or \emph{quiet}.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3261}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4314}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2126}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3261}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4314}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2126}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -1750,6 +1767,7 @@ the median over this time & 20 \\
 hold histogram: time bins, bins / decade & For the conductance-time
 histogram of the holds & 200, 30 \\
 \end{longtable}
+}
 
 Three details of the original LabVIEW code aren't in the paper, so I
 went with what LabVIEW does by default. If your own settings were
@@ -1797,9 +1815,8 @@ On synthetic traces it picks up a 4 x $10^{-4}$ $G_0$ flicker at G
 to 1.6 x $10^{-3}$ $G_0$ as a mechanical event, and finds nothing in a
 flat trace with 3 \% noise.
 
-\hypertarget{blinking-tab-fixed-gap-it-measurements}{%
 \subsection{9.9 Blinking tab: fixed-gap I(t)
-measurements}\label{blinking-tab-fixed-gap-it-measurements}}
+measurements}\label{blinking-tab-fixed-gap-it-measurements}
 
 In a break junction the electrodes keep moving. In a blinking experiment
 they don't: the STM tip (or the MCBJ electrodes) is held at a fixed
@@ -1843,7 +1860,8 @@ part between \emph{from} and \emph{to}), or on the holds found in Data
   For every blink the program keeps its start, its length (the on time),
   its conductance (median log G while on), the baseline under it and the
   jump height. Blinks whose conductance is outside \emph{blink log G
-  from / to} (metal contacts, noise) are dropped.
+  from / to} (metal contacts, noise) are dropped, and the gap they sit
+  in isn't counted as an off time.
 \end{enumerate}
 
 From all the blinks the tab takes the blink conductance (a Gaussian fit
@@ -1862,10 +1880,11 @@ depends on the concentration and the gap. The text also gives the blink
 rate (blinks per second) and the fraction of the time a molecule is in
 the gap.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3528}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4498}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1674}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3528}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4498}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1674}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -1891,6 +1910,7 @@ bins / decade, time bins & Histogram resolution & 40, 40 \\
 aligned: before / after (ms) & Time range of the aligned histogram & 10
 / 50 \\
 \end{longtable}
+}
 
 The plots are an example segment with the smoothed signal, the baseline,
 the up threshold and the blinks shaded, the blink conductance histogram
@@ -1921,9 +1941,8 @@ blink: segment, start, duration, log G, baseline, height),
 and
 \texttt{\textless{}name\textgreater{}\_\allowbreak{}blinking\_\allowbreak{}summary.txt}.
 
-\hypertarget{i-v-egain-and-thermopower-tabs}{%
 \section{10. I-V, EGaIn and Thermopower
-tabs}\label{i-v-egain-and-thermopower-tabs}}
+tabs}\label{i-v-egain-and-thermopower-tabs}
 
 These three tabs all deal with current against bias or temperature
 rather than conductance traces. The I-V tab (10.1-10.4) cuts a recording
@@ -1932,8 +1951,7 @@ of them and, if you want, fits a transport model. The EGaIn tab (10.5)
 does the statistics of large-area junctions, and the Thermopower tab
 (10.6) gets the Seebeck coefficient from thermovoltages.
 
-\hypertarget{finding-the-sweeps}{%
-\subsection{10.1 Finding the sweeps}\label{finding-the-sweeps}}
+\subsection{10.1 Finding the sweeps}\label{finding-the-sweeps}
 
 For this the bias has to be recorded over time, so you need a TDMS file
 with a bias channel, or a text or Igor file with a \emph{voltage column}
@@ -1946,10 +1964,11 @@ backward if it goes down. The current of each curve is smoothed with a
 Savitzky-Golay filter and dI/dV is the ratio of the filtered derivatives
 of I and V.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3193}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4958}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1549}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3193}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4958}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1549}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -1975,6 +1994,7 @@ V bins, I bins & Resolution of the 2D histograms & 100, 100 \\
 log \textbar I\textbar{} histogram & Histograms log10
 \textbar I\textbar{} instead of I & on \\
 \end{longtable}
+}
 
 The top left plot shows up to 200 curves (forward blue, backward orange)
 together with the averaged forward and backward curves. The other three
@@ -1988,8 +2008,7 @@ The half sweeps at the start and end of a recording would shrink the
 common range to almost nothing, so they're left out of the average, but
 they still show up in the histograms and in the fits of single curves.
 
-\hypertarget{single-level-model}{%
-\subsection{10.2 Single-level model}\label{single-level-model}}
+\subsection{10.2 Single-level model}\label{single-level-model}
 
 Most I-V curves of single-molecule junctions can be described by a
 single molecular level, sitting at energy $\varepsilon_0$ from the Fermi
@@ -2071,10 +2090,11 @@ values of $\varepsilon_0$, and the best of the four is kept. Every
 single curve is fitted, up to \emph{fit at most N single curves}, and so
 are the mean forward and backward curves.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3288}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4027}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2385}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3288}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4027}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2385}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -2106,6 +2126,7 @@ most probable: bias bins, current bins & Binning for the most probable
 curve & 40, 100 \\
 weight by 1/$\sigma$ & Weights for the most probable curve & off \\
 \end{longtable}
+}
 
 A few things to keep in mind when you read the numbers. $\varepsilon_0$
 always comes out positive, because HOMO and LUMO transport give the same
@@ -2121,9 +2142,8 @@ much larger than kT (about 25 meV); if they aren't, set the temperature.
 When these assumptions fail, the model can still fit the curve nicely,
 but $\varepsilon_0$ and $\Gamma$ no longer mean what they seem to.
 
-\hypertarget{transition-voltage-spectroscopy-tvs}{%
 \subsection{10.3 Transition voltage spectroscopy
-(TVS)}\label{transition-voltage-spectroscopy-tvs}}
+(TVS)}\label{transition-voltage-spectroscopy-tvs}
 
 Plot ln(|I|/$V^{2}$) against 1/V (a Fowler-Nordheim plot) and the I-V
 curves of molecular junctions show a minimum. Beebe et al.~(2006) called
@@ -2157,15 +2177,15 @@ fit. If they disagree a lot, the curves probably aren't
 single-level-like: there may be several levels, a strong asymmetry, or
 heating at high bias.
 
-\hypertarget{plots-and-what-to-report}{%
 \subsection{10.4 Plots and what to
-report}\label{plots-and-what-to-report}}
+report}\label{plots-and-what-to-report}
 
 The fit and TVS add five plots to the I-V tab:
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.3263}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.6437}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.3263}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.6437}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Plot
@@ -2187,6 +2207,7 @@ fitted curve \\
 $\varepsilon_0$ histogram & $\varepsilon_0$ from the fits and from
 $V_t$ \\
 \end{longtable}
+}
 
 When you report the results, give $\varepsilon_0$ and $\Gamma$ with
 their spread over the single curves (the medians are in the text), say
@@ -2199,8 +2220,7 @@ and the summary in
 \texttt{\textless{}name\textgreater{}\_\allowbreak{}IV\_\allowbreak{}models\_\allowbreak{}summary.txt}
 (13).
 
-\hypertarget{egain-ensemble-tab}{%
-\subsection{10.5 EGaIn (ensemble) tab}\label{egain-ensemble-tab}}
+\subsection{10.5 EGaIn (ensemble) tab}\label{egain-ensemble-tab}
 
 Large-area junctions (EGaIn tips, CP-AFM, crossbars) measure many
 molecules at once, and you usually make many junctions per sample. Their
@@ -2239,7 +2259,8 @@ centre \textless log\textbar J\textbar\textgreater{} and width
 $\sigma_\mathrm{log}$ are what you report, as in Reus et al.~The
 confidence interval uses the number of working junctions $n_j$ as the
 degrees of freedom (formula below), which is where the
-junction-not-sweep rule comes in.
+junction-not-sweep rule comes in. With a single working junction there
+is no interval. Samples with J = 0 have no logarithm and are left out.
 
 For the rectification, sweeps are grouped into cycles that cover both
 polarities, and log R = log\textbar J(+V)\textbar{} -
@@ -2249,8 +2270,9 @@ If you like, the single-level model (10.2) is fitted to the
 Gaussian-mean J(V), with N free (the number of molecules per cm$^2$ that
 carry the current).
 
-Fit $\beta$ needs at least two analysed data sets with lengths. It fits
-log10 \textless\textbar J\textbar\textgreater{} at \emph{report at bias}
+Fit $\beta$ needs at least two analysed data sets with different
+lengths. It fits log10 \textless\textbar J\textbar\textgreater{} at
+\emph{report at bias} (or the nearest bias that every set reaches)
 against the length d (formula below), weighting each point by the
 standard error of its mean, $\sigma_\mathrm{log}$ / sqrt($n_j$ - 1).
 With more than two sets the error is scaled up by the scatter of the
@@ -2263,10 +2285,11 @@ The confidence interval and the length dependence are
 \mathrm{CI} = t_{1-\alpha/2,\; n_j - 1}\, \frac{\sigma_\mathrm{log}}{\sqrt{n_j - 1}}, \qquad \log_{10} |J| = \log_{10} J_0 - \frac{\beta\, d}{\ln 10}
 \]
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3219}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4176}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2304}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3219}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4176}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2304}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -2294,6 +2317,7 @@ report at bias (V) & Bias of the log\textbar J\textbar{} and R
 histograms and of $\beta$ & 0.5 \\
 single-level fit, temperature & Fit of the mean J(V) & on, 300 K \\
 \end{longtable}
+}
 
 The plots are for the data set chosen in \emph{show}: every sweep with
 \textless log\textbar J\textbar\textgreater{} +/- $\sigma_\mathrm{log}$,
@@ -2321,8 +2345,7 @@ area isn't the electrical one (Simeone et al.~2013 estimate the
 electrical area at $10^{-4}$ of it), so $J_0$ can only be compared
 between data sets measured the same way.
 
-\hypertarget{thermopower-tab}{%
-\subsection{10.6 Thermopower tab}\label{thermopower-tab}}
+\subsection{10.6 Thermopower tab}\label{thermopower-tab}
 
 Heat one electrode of a molecular junction and a thermoelectric voltage
 appears across it. Its sign and size give the Seebeck coefficient S,
@@ -2379,10 +2402,11 @@ you get S relative to the electrode leads. Reddy et al.~add the Seebeck
 coefficient of gold; if you want the absolute value for the junction,
 enter the one for your electrode metal and temperature.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3890}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4292}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1518}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3890}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4292}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1518}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -2412,6 +2436,7 @@ voltage bins, Seebeck bins & Histogram resolution & 80, 80 \\
 S of the electrodes & Added to -dV/d(dT) & 0 uV/K \\
 bootstrap & Resamplings for the peak errors & 100 \\
 \end{longtable}
+}
 
 The plots show the thermovoltage histograms at every dT with their
 Gaussians, the most probable V against dT with its standard errors
@@ -2428,8 +2453,7 @@ you measured at each, whether you used samples or file means, the
 conductance window, and whether you added an electrode Seebeck
 coefficient.
 
-\hypertarget{piezo-modulation-tab}{%
-\section{11. Piezo modulation tab}\label{piezo-modulation-tab}}
+\section{11. Piezo modulation tab}\label{piezo-modulation-tab}
 
 If a small sine is added to the piezo, the response of the conductance
 at that frequency gives the local decay constant:
@@ -2450,10 +2474,11 @@ windows of a few periods; in each window ln G and z are detrended and
 demodulated with a digital lock-in, and $\beta$ is minus the in-phase
 ratio of the two amplitudes.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2904}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.5259}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1537}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2904}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.5259}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1537}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -2476,14 +2501,14 @@ log G from / to & Only windows with mean log G in this range are shown &
 -6 / 1 \\
 displacement ratio & Junction nm per piezo nm (like in 4.5) & 1 \\
 \end{longtable}
+}
 
 The top plots are the spectra of the piezo and of log G with the
 modulation frequency marked, the bottom ones $\beta$ against log G for
 every window and the $\beta$ histogram. Without modulation in the file
 you get ``No piezo modulation was found''.
 
-\hypertarget{simulation-tab}{%
-\section{12. Simulation tab}\label{simulation-tab}}
+\section{12. Simulation tab}\label{simulation-tab}
 
 The simulation makes a fake recording where the molecular conductance,
 plateau length and noise exponent are known. I use it to get to know the
@@ -2498,10 +2523,11 @@ straight tunnelling decay; hold, where G fluctuates with 1/f noise whose
 power goes as $G^{n}$; retract into the noise floor; short hold at the
 end.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3589}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3724}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2387}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3589}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3724}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2387}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Setting
@@ -2537,6 +2563,7 @@ white noise & -5.5, 0.3, 0.02 \\
 bias, random seed & Bias in V; the same seed gives the same data & 0.1,
 1 \\
 \end{longtable}
+}
 
 Click Generate. The recording is added (or replaces what's loaded if
 Replace loaded data is ticked), the traces are detected with the current
@@ -2547,9 +2574,8 @@ off, depending on the window), the noise exponent equal to \emph{noise
 exponent} within its error, and with a \emph{2nd molecule} set the
 clustering should separate the two.
 
-\hypertarget{saving-results-and-settings}{%
 \section{13. Saving results and
-settings}\label{saving-results-and-settings}}
+settings}\label{saving-results-and-settings}
 
 File -\textgreater{} Save results (Ctrl+S) writes everything that has
 been calculated into one folder, plus the figures and a complete list of
@@ -2559,16 +2585,19 @@ it's called; by default it's the name of the first recording plus
 asked whether to overwrite it; No makes a new folder with
 \texttt{\_\allowbreak{}2}, \texttt{\_\allowbreak{}3} and so on at the
 end. Every file name starts with the folder name, written
-\texttt{\textless{}name\textgreater{}} below.
+\texttt{\textless{}name\textgreater{}} below. Each text file is finished
+before it replaces an older one, so an error halfway through can't
+destroy it.
 
 The text files are tab-separated with one header line, so Origin, Excel
 and Python read them directly. The figures go into a \texttt{figures}
 subfolder (13.1).
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3450}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3991}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2259}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3450}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3991}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2259}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 File
@@ -2707,24 +2736,25 @@ and \texttt{.png} & Every plot as its own figure (13.1) & every tab \\
 plot data and graphs, if ``plot with'' includes Origin (13.1) & every
 tab \\
 \end{longtable}
+}
 
 Plateau length, Junction statistics and Correlation results get the
 cluster name added
 (e.g.~\texttt{\textless{}name\textgreater{}\_\allowbreak{}cluster2\_\allowbreak{}Correlation.txt})
 if they were calculated for one cluster.
 
-\hypertarget{figures}{%
-\subsection{13.1 Figures}\label{figures}}
+\subsection{13.1 Figures}\label{figures}
 
 Every plot is saved as its own figure, sized for a journal. Nothing is
 combined into one image, except that 2D histograms keep their colour
 bar, because you can't read them without it. Multi-panel figures can be
 put together afterwards in Illustrator, Inkscape or similar.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1517}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4252}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3931}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1517}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4252}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3931}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 \end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
@@ -2746,16 +2776,18 @@ Titles & none, the file name says what it is & no panel titles \\
 Files & PDF with editable text, plus a 600 dpi PNG & vector, or at least
 300 dpi \\
 \end{longtable}
+}
 
 All of this can be changed under File -\textgreater{} Figure export
 settings (width, font, font size, line widths, tick direction, formats
 pdf/png/tiff/svg/eps, resolution). The settings are remembered and also
 written to \texttt{*\_\allowbreak{}config.json}.
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.4936}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.2859}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.1906}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.4936}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.2859}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.1906}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Figure files
@@ -2852,10 +2884,14 @@ model and TVS & I-V, after the model fit \\
 \texttt{modulation\_\allowbreak{}beta\_\allowbreak{}histogram} & Piezo
 modulation & Piezo modulation \\
 \end{longtable}
+}
 
 The plots on screen are drawn by the same code, so the exported figures
 look the same, just at journal size. If you want the whole screen view
-as one picture, use the save button in the plot toolbar.
+as one picture, use the save button in the plot toolbar. If one figure
+can't be written, for example because the old PDF is still open in a
+viewer, the others are still saved and the message says which one is
+missing.
 
 \textbf{Plotting in Origin instead.} If you finish figures in Origin,
 set ``plot with'' in File -\textgreater{} Figure export settings to
@@ -2876,28 +2912,30 @@ settings.
 This needs Windows, Origin 2021 or newer and the Python package
 originpro (\texttt{py -m pip install originpro}). If Origin is already
 open the graphs go into the open project, otherwise Origin is started;
-either way it stays open. Origin is controlled from the program, so
-leave it alone until the status bar says it's done (about 2 s per plot).
-If Origin has a dialog open, for example a licence reminder, close it
-first.
+either way it stays open. A plot that can't be drawn is left out and
+named in a message at the end; the others are still made. Origin is
+controlled from the program, so leave it alone until the status bar says
+it's done (about 2 s per plot). If Origin has a dialog open, for example
+a licence reminder, close it first.
 
-\hypertarget{settings-and-converted-files}{%
 \subsection{13.2 Settings and converted
-files}\label{settings-and-converted-files}}
+files}\label{settings-and-converted-files}
 
 File -\textgreater{} Save settings writes all settings to a JSON file
 and File -\textgreater{} Load settings reads them back; a
 \texttt{*\_\allowbreak{}config.json} from a results folder works too,
-which is handy for repeating an analysis. The \texttt{.cvr} (and
-\texttt{.csv}) files from the Convert tab are written separately, see
-3.2.
+which is handy for repeating an analysis. A value in the file that
+doesn't fit its field is skipped and the field keeps what it had. Number
+fields always use a decimal point, whatever the language of Windows. The
+\texttt{.cvr} (and \texttt{.csv}) files from the Convert tab are written
+separately, see 3.2.
 
-\hypertarget{troubleshooting}{%
-\section{14. Troubleshooting}\label{troubleshooting}}
+\section{14. Troubleshooting}\label{troubleshooting}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.3575}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.6125}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.3575}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.6125}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Problem
@@ -2932,9 +2970,9 @@ measure with holds. \\
 ``Only N accepted windows'' & Widen \emph{accept log G}, make \emph{peak
 sigma} or \emph{n sigma} bigger, or switch drift, kurtosis and ADF off
 one at a time to see which one throws the windows out. \\
-``The integration band contains fewer than 2 frequency points'' & The
-windows are too short for the band. Make \emph{window} longer or raise
-\emph{integrate from}. \\
+``The integration band contains fewer than 2 frequency points'' & All
+the windows are too short for the band. Make \emph{window} longer or
+raise \emph{integrate from}. \\
 OLS and Theil-Sen give different n & There are outliers. Use Theil-Sen,
 look at the residual plot, maybe switch on the ADF test. \\
 ``No piezo modulation was found'' & There's no modulation in the file or
@@ -3013,9 +3051,15 @@ noise. Raise it, or smooth more. \\
 Blinking: no blinks although the jumps are visible & The blink level is
 outside \emph{blink log G from / to}, or the molecule is in the gap more
 than 80 \% of the time (lower the baseline percentile). \\
+``Unexpected error'' & A bug. The details are in \texttt{errors.log} in
+the folder the message gives; please send it to me with a short
+description of what you did. \\
+Conductance is 100 $G_0$ everywhere at negative bias & Data converted
+with version 1.5 or older. Load or convert the raw file again (3.4). \\
 Error message about a file & The file is broken or isn't break-junction
 data. Open it in a text editor or a TDMS viewer and have a look. \\
 \end{longtable}
+}
 
 You can load several files at once; they're analysed together, the trace
 numbers just continue and every trace remembers which file it came from.
@@ -3037,17 +3081,17 @@ file, the thermopower fit, reading a large TDMS file in pieces, every
 file format (gzip text, Excel, MATLAB, NumPy, HDF5, LabVIEW), blink
 detection, change-point detection and the figure export without opening
 a window and writes the results to \texttt{report.txt}. If everything is
-fine the last line is \texttt{SELFTEST OK}.
+fine the last line is \texttt{SELFTEST OK}. The parts run side by side;
+\texttt{--jobs 1} runs them one after the other, and
+\texttt{--parts io,noise} runs only the ones you name.
 
-\hypertarget{references}{%
-\section{15. References}\label{references}}
+\section{15. References}\label{references}
 
 Entries 1-24 were checked against Crossref on 8 October 2026. The table
 at the end lists what to cite for which analysis.
 
-\hypertarget{break-junction-technique-and-background}{%
 \subsection{15.1 Break-junction technique and
-background}\label{break-junction-technique-and-background}}
+background}\label{break-junction-technique-and-background}
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -3084,8 +3128,7 @@ background}\label{break-junction-technique-and-background}}
   \href{https://doi.org/10.1021/acs.chemrev.5b00680}{doi:10.1021/acs.chemrev.5b00680}
 \end{enumerate}
 
-\hypertarget{flicker-noise}{%
-\subsection{15.2 Flicker noise}\label{flicker-noise}}
+\subsection{15.2 Flicker noise}\label{flicker-noise}
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -3125,9 +3168,8 @@ background}\label{break-junction-technique-and-background}}
   \href{https://doi.org/10.17638/datacat.liverpool.ac.uk/2854}{doi:10.17638/datacat.liverpool.ac.uk/2854}.
 \end{enumerate}
 
-\hypertarget{trace-statistics-correlation-and-clustering}{%
 \subsection{15.3 Trace statistics, correlation and
-clustering}\label{trace-statistics-correlation-and-clustering}}
+clustering}\label{trace-statistics-correlation-and-clustering}
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -3175,9 +3217,8 @@ clustering}\label{trace-statistics-correlation-and-clustering}}
   Combines PCA classes with noise analysis.
 \end{enumerate}
 
-\hypertarget{statistical-and-signal-processing-methods}{%
 \subsection{15.4 Statistical and signal-processing
-methods}\label{statistical-and-signal-processing-methods}}
+methods}\label{statistical-and-signal-processing-methods}
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -3221,8 +3262,7 @@ methods}\label{statistical-and-signal-processing-methods}}
   \href{https://doi.org/10.1021/ac60214a047}{doi:10.1021/ac60214a047}
 \end{enumerate}
 
-\hypertarget{software-libraries}{%
-\subsection{15.5 Software libraries}\label{software-libraries}}
+\subsection{15.5 Software libraries}\label{software-libraries}
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -3239,9 +3279,8 @@ methods}\label{statistical-and-signal-processing-methods}}
   Crossref and not re-checked.
 \end{enumerate}
 
-\hypertarget{junction-statistics-i-v-models-events-and-ensemble-junctions}{%
 \subsection{15.6 Junction statistics, I-V models, events and ensemble
-junctions}\label{junction-statistics-i-v-models-events-and-ensemble-junctions}}
+junctions}\label{junction-statistics-i-v-models-events-and-ensemble-junctions}
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -3338,9 +3377,8 @@ junctions}\label{junction-statistics-i-v-models-events-and-ensemble-junctions}}
   measurement; sign of S for HOMO- and LUMO-conducting junctions.
 \end{enumerate}
 
-\hypertarget{change-points-and-blinking}{%
 \subsection{15.7 Change points and
-blinking}\label{change-points-and-blinking}}
+blinking}\label{change-points-and-blinking}
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -3390,13 +3428,13 @@ The details of 26-43 were taken from the publishers' and university
 repositories' pages, arXiv and the code repositories in October 2026.
 They haven't been re-checked against Crossref like 1-24.
 
-\hypertarget{what-to-cite-for-each-analysis}{%
 \subsection{15.8 What to cite for each
-analysis}\label{what-to-cite-for-each-analysis}}
+analysis}\label{what-to-cite-for-each-analysis}
 
+{\def\LTcaptype{none} % do not increment counter
 \begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5808}}
-  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.3892}}@{}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5808}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.3892}}@{}}
 \toprule\noalign{}
 \begin{minipage}[b]{\linewidth}\raggedright
 Analysis in this program
@@ -3431,5 +3469,6 @@ Blinking / I(t) & 42, 43 \\
 PSD (Welch), smoothing & 22, 23 \\
 Libraries used & 24, 25 \\
 \end{longtable}
+}
 
 \end{document}

@@ -112,6 +112,8 @@ class JunctionResult:
 
 
 def analyse(traces: list[Trace], s: JunctionSettings) -> JunctionResult:
+    if s.slope_window <= 0:
+        raise ValueError("The slope must be taken over more than 0 nm.")
     n = len(traces)
     length = np.zeros(n)
     logg = np.full(n, np.nan)
@@ -126,6 +128,6 @@ def analyse(traces: list[Trace], s: JunctionSettings) -> JunctionResult:
         step = np.r_[dz, dz[-1:]] if len(dz) else np.zeros(1)
         length[i] = float(np.sum(step[flat]))
         logg[i] = float(np.median(y[flat]))
-    junction = length >= s.min_plateau
+    junction = (length >= s.min_plateau) & np.isfinite(logg)      # no flat point = no junction, also at 0 nm
     logg[~junction] = np.nan
     return JunctionResult(np.array([t.index for t in traces]), length, logg, junction, s)

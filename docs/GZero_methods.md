@@ -1,8 +1,8 @@
-# GZero 1.3 to 1.5: new analysis methods
+# GZero 1.3 to 1.6: new analysis methods
 
-October 2026, arman-rashid
+December 2026, arman-rashid
 
-This note describes what changed in GZero 1.3, 1.4 and 1.5, why, and how it was checked. Version 1.3 adds three things that most break-junction papers report and GZero couldn't do yet: the junction yield with per-trace plateau statistics, single-level model fits of I-V curves, and transition voltage spectroscopy. Version 1.4 brings in the analysis from our own paper (Rashid et al., JACS 2025): the finite-temperature energy-grid fit, the noise protocol, event detection and the dwell time. It also adds two tabs for other kinds of measurements, EGaIn ensemble junctions and thermopower, and lets GZero read TDMS files of several GB. Version 1.5 adds change-point detection in breaking traces, the analysis of fixed-gap blinking (I(t)) measurements, six more file formats, and fixes for the problems found in a full review of the code.
+This note describes what changed in GZero 1.3 to 1.6, why, and how it was checked. Version 1.3 adds three things that most break-junction papers report and GZero couldn't do yet: the junction yield with per-trace plateau statistics, single-level model fits of I-V curves, and transition voltage spectroscopy. Version 1.4 brings in the analysis from our own paper (Rashid et al., JACS 2025): the finite-temperature energy-grid fit, the noise protocol, event detection and the dwell time. It also adds two tabs for other kinds of measurements, EGaIn ensemble junctions and thermopower, and lets GZero read TDMS files of several GB. Version 1.5 adds change-point detection in breaking traces, the analysis of fixed-gap blinking (I(t)) measurements, six more file formats, and fixes for the problems found in a full review of the code. Version 1.6 adds no new methods: it fixes errors, some of which change results, and is faster.
 
 ## What's new
 
@@ -242,6 +242,49 @@ A complete review of the code found these problems, all fixed in 1.5:
 | A recording with fewer than 3 piezo samples | Error during trace detection |
 | The bell fit was repeated at every n of the scan (up to 200 fits) | Very slow with few windows; now at most 40 fits, interpolated |
 
+## Version 1.6: fixes and speed
+
+The whole code was reviewed again for 1.6. Every problem below was first reproduced with version 1.5 where that was possible, and most have a test in `tests/`. On normal data nothing changes: the self-test report of 1.6 is identical to that of 1.5.
+
+### Fixes that can change results
+
+| Problem | Effect before 1.6 |
+| --- | --- |
+| The check for a saturated series resistor, E - I x R <= 0, was only right for positive bias | At negative bias every G calculated from the current was set to the saturated G (100 G0). Such data have to be converted again |
+| Noise with floor subtraction: windows with less noise than the floor stayed in the fit with NP close to 0 | n could be far off (18 +/- 35 instead of 2 in a test); now they are rejected |
+| Mean PSD, floor PSD and alpha used the frequencies of the first hold | With holds of different length they depended on the order of the holds. NP of the single windows was right |
+| Holds shorter than the parts cut off at both ends were still analysed | Windows from the parts that should have been cut |
+| PELT pruned candidates too early when a minimum segment length was set | Not the best segmentation in 1 of 300 random series; now it agrees with an exhaustive search in all of them |
+| Blinking: a short last block could lie inside a blink and lift the baseline | Blinks near the end of a segment were missed |
+| Blinking: off times ran across blinks dropped for their conductance | tau_off too long |
+| EGaIn: J = 0 entered the statistics as log J = -300 | Wrong <log\|J\|> next to 0 V; now those samples are left out |
+| EGaIn: data sets with different bias ranges were compared at different biases | Wrong beta; now all sets are taken at the same bias |
+| EGaIn: a confidence interval was given for a single junction | It has no degrees of freedom; now there is none |
+| I-V: one missing current sample blanked the mean curve | No fit of the mean curve |
+| I-V: stretches of constant bias counted as sweeps | Too many curves, wrong counts per curve |
+| Piezo modulation: a piezo at rest was taken for a 10 Hz modulation | Random beta values |
+| A missing piezo value or a cut-off last line | No traces found |
+| A moving average carried one missing sample on to the end of the file | Conductance lost after the gap |
+
+The bell fit of the noise scan now stops after 2000 function evaluations instead of 5000. Fits that need more are treated as failed and interpolated; this can only happen with very few windows or at single points of the scan.
+
+### Stability
+
+Clustering could freeze the program for good if another analysis was running at the same time (a deadlock in the OpenBLAS library); numpy now runs with one thread in the GUI. Results of calculations that were started on old data are dropped. Files are written under a temporary name first, so an error can't destroy an older file. Damaged settings files, impossible folder names and text files with other encodings, decimal commas or a cut-off last line no longer stop the program.
+
+### Speed
+
+The faster code was compared with version 1.5 on simulated data and gives the same numbers, exactly or to rounding.
+
+| Step | Speed-up |
+| --- | --- |
+| Change points (100 traces) | 3.8 x |
+| Theil-Sen fit (6000 windows) | 3.4 x |
+| Noise power (500 holds) | 3.0 x |
+| Blinking (60 s) | 2.7 x |
+| Finite-temperature fits on the energy grid (Rashid preset) | 1.8 x |
+| Figure export, pdf + 600 dpi png | 1.5 x |
+
 
 ## Open-source code reviewed
 
@@ -256,7 +299,7 @@ Of the other Hong-group analyses in XMe, GZero already had correlation, spectral
 
 ## Sources
 
-Code: [arman-rashid/GZero](https://github.com/arman-rashid/GZero), release v1.5. The full method description is in the user manual (`docs/User_Manual.pdf`), sections 3.1, 4.7, 5.2, 6.4, 6.5, 9.5, 9.8, 9.9 and 10.1-10.6, references 26-43.
+Code: [arman-rashid/GZero](https://github.com/arman-rashid/GZero), release v1.6. The full method description is in the user manual (`docs/User_Manual.pdf`), sections 3.1, 4.7, 5.2, 6.4, 6.5, 9.5, 9.8, 9.9 and 10.1-10.6, references 26-43.
 
 - M. Kamenetska et al., "Formation and evolution of single-molecule junctions", Phys. Rev. Lett. 102, 126803 (2009). [doi:10.1103/PhysRevLett.102.126803](https://doi.org/10.1103/PhysRevLett.102.126803)
 - L. A. Zotti et al., "Revealing the role of anchoring groups in the electrical conduction through single-molecule junctions", Small 6, 1529-1535 (2010). [doi:10.1002/smll.200902227](https://doi.org/10.1002/smll.200902227)
